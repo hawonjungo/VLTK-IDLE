@@ -14,7 +14,9 @@ public sealed record QuestCounts(string DaTau, string LdtHave = "", string LdtUs
 // Chế độ đang bị tạm khoá (ví dụ tháp sau 3 lần chết nhanh) bị bỏ qua – xem `isBlocked`.
 public static partial class ModeRules
 {
-    public const string Farm = "farm", Dungeon = "dg", Quest = "quest", Tower = "tower";
+    // tower = 🏛 Thiên Bảo Khố (từ 25/11), thap = 🗼 Leo Tháp (Thông Thiên Tháp, game mở lại 28/11)
+    public const string Farm = "farm", Dungeon = "dg", Quest = "quest", Tower = "tower", Thap = "thap";
+    public static bool IsTowerLike(string? m) => m is Tower or Thap;
     // Không phải chế độ của game: "ở Luyện Công rồi gọi Boss Sát Thủ / lên thuyền / khiêu chiến Boss tuần"
     public const string Assassin = "assassin", Boat = "boat", WeekBoss = "weekboss";
     // Nút 🔁 Auto: bật vòng tự động (Nhiệm Vụ → Phó Bản → … → Leo Tháp / Luyện Công), không phải chế độ của game
@@ -24,7 +26,7 @@ public static partial class ModeRules
     private static partial Regex FractionPattern();
 
     public static (string Mode, string Reason)? Decide(QuestCounts quest, string phoBan, Func<string, bool> isBlocked, AppSettings cfg,
-                                                       int assassinTokens = 0, int boatLeft = 0, int weekBossLeft = 0, int tbkLeft = -1)
+                                                       int assassinTokens = 0, int boatLeft = 0, int weekBossLeft = 0, int tbkLeft = -1, bool tbkBoss = false)
     {
         if (cfg.AutoModeQuest && !isBlocked(Quest) && QuestLeft(quest) is { } why)
             return (Quest, why);
@@ -43,12 +45,18 @@ public static partial class ModeRules
 
         // 25/11: chế độ "tower" của game giờ là Thiên Bảo Khố (60 phút / ngày). Hết phút (tbkLeft = 0) → Luyện Công cả ngày;
         // chưa đọc được (-1) thì vẫn thử (game tự trả về Luyện Công nếu hết)
-        if (cfg.AutoModeFallback == Tower && tbkLeft == 0)
-            return (Farm, "hết phút Thiên Bảo Khố hôm nay");
-        if (cfg.AutoModeFallback == Tower && !isBlocked(Tower))
-            return (Tower, tbkLeft > 0 ? $"Thiên Bảo Khố còn {tbkLeft} phút" : "đã xong Dã Tẩu và Phó bản");
+        // 28/11: Thiên Bảo Khố trước (còn phút, hoặc hết phút mà Boss Hoàng Kim Thiên Bảo đang chờ – game cho vào hạ Boss),
+        // rồi 🗼 Leo Tháp cả phần còn lại trong ngày (game mở lại Thông Thiên Tháp, leo tiếp đúng tầng đang dừng)
+        if (cfg.AutoModeFallback == Tower)
+        {
+            if ((tbkLeft != 0 || tbkBoss) && !isBlocked(Tower))
+                return (Tower, tbkBoss && tbkLeft == 0 ? "Boss Hoàng Kim Thiên Bảo đang chờ" : tbkLeft > 0 ? $"Thiên Bảo Khố còn {tbkLeft} phút" : "đã xong Dã Tẩu và Phó bản");
+            if (!isBlocked(Thap))
+                return (Thap, tbkLeft == 0 ? "hết phút Thiên Bảo Khố hôm nay" : "Thiên Bảo Khố đang tạm nghỉ");
+            return (Farm, "tháp đang tạm nghỉ");
+        }
 
-        return (Farm, cfg.AutoModeFallback == Tower ? "Thiên Bảo Khố đang tạm nghỉ" : "đã xong Dã Tẩu và Phó bản");
+        return (Farm, "đã xong Dã Tẩu và Phó bản");
     }
 
     public static (string Mode, string Reason)? Decide(string daTau, string phoBan, Func<string, bool> isBlocked, AppSettings cfg) =>
@@ -82,6 +90,7 @@ public static partial class ModeRules
         Dungeon => "Phó Bản",
         Quest => "Nhiệm Vụ",
         Tower => "Thiên Bảo Khố",
+        Thap => "Leo Tháp",
         Assassin => "Sát Thủ",
         Boat => "Đi thuyền",
         WeekBoss => "Boss tuần",

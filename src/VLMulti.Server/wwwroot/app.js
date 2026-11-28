@@ -871,6 +871,7 @@ function renderSettings() {
   const sellJunk = box(s.autoSellJunk !== false);
   const sellFree = pick([5, 10, 20, 30, 40], s.autoSellFreeSlots ?? 20, (n) => `${n} ô`);
   const buffTtl = box(s.buffTtl !== false), buffTtlSp = box(s.buffTtlSpecial !== false), buffQht = box(s.buffQht !== false);
+  const gTbk = box(s.guildTbkToken !== false);
   const guild = box(s.guildShop !== false), gLdt = box(s.guildLdt !== false), gFdl = box(s.guildPhucDuyen !== false);
   const gTtsp = box(s.guildTtsp !== false), gThbt = box(s.guildThbt !== false);
   const gDonate = pick([0, 1500, 3000, 5000], s.guildDonateCap ?? 1500, vanLabel);
@@ -892,7 +893,7 @@ function renderSettings() {
     const o = h('option', { value: n, text: n }); o.selected = n === s.knbMainName; return o;
   })));
   const knbKeep = pick([500, 1000, 2000, 5000], s.knbKeep ?? 1000, (n) => `${n0(n)} KNB`);
-  const fallback = h('select', {}, [['tower', '🏛 Thiên Bảo Khố (60 phút / ngày, rồi Luyện Công)'], ['farm', 'Luyện Công']].map(([v, t]) => { const o = h('option', { value: v, text: t }); o.selected = v === s.autoFallback; return o; }));
+  const fallback = h('select', {}, [['tower', '🏛 Thiên Bảo Khố (60 phút / ngày) → 🗼 Leo Tháp'], ['farm', 'Luyện Công']].map(([v, t]) => { const o = h('option', { value: v, text: t }); o.selected = v === s.autoFallback; return o; }));
   const rest = pick([10, 15, 30, 60, 120, 240], s.towerRest, (n) => `${n} phút`);
 
   // Mật khẩu game: acc đã lưu chỉ hiện tên tài khoản + nút "Đổi"
@@ -1013,6 +1014,7 @@ function renderSettings() {
         check(guild, '🛒 Mua mỗi ngày bằng điểm cống hiến', 'Đồ gửi về Hộp thư được tự nhận (chỉ thư "Cửa hàng bang").'),
         sub(guild, [
           check(gLdt, 'Lệnh Bài Dã Tẩu (20 điểm · 10/ngày)'),
+          check(gTbk, '🏛 Tín vật Thiên Bảo Khố (1.500 điểm · 1/ngày)', 'Giữ sẵn 1 cái, tự dùng khi hết 60 phút đầu (+60 phút, ~12 rương). Không góp vạn để mua, chừa điểm như Hoàn.'),
           check(gFdl, 'Bình Phúc Duyên Lộ (Tiểu) (100 điểm · 10/ngày)'),
           check(gTtsp, 'Tiên Thảo Lộ Đặc Biệt (300 điểm · 5/tuần)'),
           check(gThbt, 'Tinh Hồng Bảo Thạch (60 điểm · 6/tuần)'),
@@ -1039,7 +1041,7 @@ function renderSettings() {
       ]),
       save('Lưu', () => {
         if (auctionOn.checked && !s.knbMainName) { toast('Chọn acc chính ở thẻ 💰 KNB trước'); return null; }
-        return { guildShop: guild.checked, guildLdt: gLdt.checked, guildPhucDuyen: gFdl.checked, guildTtsp: gTtsp.checked, guildThbt: gThbt.checked,
+        return { guildShop: guild.checked, guildLdt: gLdt.checked, guildTbkToken: gTbk.checked, guildPhucDuyen: gFdl.checked, guildTtsp: gTtsp.checked, guildThbt: gThbt.checked,
           guildDonateCap: +gDonate.value, guildDailyAmount: +gDaily.value, guildDonateReserve: +gReserve.value,
           guildFurnace: gFurnace.checked, guildWeekAlert: gWeek.checked, guildKnbOn: gKnbOn.checked, guildKnbAmount: +gKnbAmount.value,
           guildLandOn: landOn.checked, auctionOn: auctionOn.checked, auctionMaxKnb: +auctionMax.value,

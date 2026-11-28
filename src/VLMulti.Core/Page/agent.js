@@ -375,12 +375,20 @@
     mode: async (code) => {
       const opt = $(`#mswMenu button[data-msw="${CSS.escape(code)}"]`);
       if (!opt) return 'not-in-game';
-      if (code === 'tower') await groundForTower();
+      if (code === 'tower' || code === 'thap') await groundForTower();
+      // 28/11: Leo Tháp bản mới để S.mode = "farm" trong lúc ở tháp → nút Luyện Công đang sáng, bấm không ra khỏi tháp.
+      // Muốn Luyện Công (Sát Thủ, thuyền, chuẩn bị Boss…) khi đang ở Thông Thiên Tháp → rời tháp bằng đúng hàm của game.
+      if (code === 'farm' && opt.classList.contains('on')) {
+        try {
+          const R = g('R'), ex = g('towerExit');
+          if (R && R.tower && !inTbk() && typeof ex === 'function') { ex(false); return 'ok-exit'; }
+        } catch (_) {}
+      }
       if (opt.classList.contains('on')) {
         // Nút "Leo Tháp" vẫn sáng nhưng nhân vật đã bị đưa ra Luyện Công (chết trong tháp, bản game 08/11 không làm
         // mới nút) → bấm Luyện Công rồi Leo Tháp lại để game thật sự vào tháp
         const gm = gameModeNow();
-        if (code === 'tower' && gm && !gm.tower && gm.m !== 'tower') {
+        if ((code === 'tower' || code === 'thap') && gm && !gm.tower && gm.m !== 'tower') {
           const farm = $('#mswMenu button[data-msw="farm"]');
           if (farm && farm !== opt) { farm.click(); await sleep(600); }
           opt.click();
@@ -695,7 +703,9 @@
     // tháp đúng lúc cửa hàng bang đang mở → đứng yên lúc quái mọc. Ngoài tháp thì nhường như cũ.
     const H = g('H'), R = g('R'), W = g('WORLD'), S = g('S');
     if (!auto || !auto.classList.contains('on') || ((flowBusy || anyWindowOpen()) && !(R && R.tower))) return;
-    if (!H || !R || !W || !R.tower || R.dg || R.sat || R.deadT > 0 || (S && S.mode !== 'tower')) {
+    // 28/11: Leo Tháp (bản game mới) giữ S.mode = "farm" khi đã ở trong tháp → ở trong Thông Thiên Tháp với cờ Leo Tháp
+    // cũng tính là đang leo
+    if (!H || !R || !W || !R.tower || R.dg || R.sat || R.deadT > 0 || (S && S.mode !== 'tower' && !thapOn())) {
       if (kiteSt.stat && R && (R.deadT > 0 || !R.tower)) { kiteSt.stat.died = R.deadT > 0 ? 1 : 0; kiteSt.stat.left = R.deadT > 0 ? 0 : 1; if (R.deadT > 0) kiteSt.diedFloor = kiteSt.stat.floor; kiteFloorDone(R); }
       kiteSt.floor = null; return;
     }
@@ -1028,6 +1038,21 @@
       let S, R;
       try { S = window.H5.G('S'); R = window.H5.G('R'); } catch (_) { return; }
       if (!S || !R || !S.name) return;
+      // ⚔ "Đánh tiếp cận" của game (S.closeAtk – chạy sát quái rồi mới ra chiêu, cả chiêu tầm xa). 28/11, bạn dặn: Luyện Công
+      // thì bật; việc khác (Thiên Bảo Khố, Leo Tháp, Phó bản, Boss…) thì TẮT cho nhân vật đánh xa (chiêu chính không cận
+      // chiến). Nhân vật cận chiến để nguyên. Leo Tháp bản mới cũng báo S.mode "farm" → xét thêm đang ở tháp / Thiên Bảo Khố
+      // / phó bản.
+      {
+        const main = R.P && R.P.main;
+        const farming = S.mode === 'farm' && !R.tower && !R.dg && !inTbk() && !R.sat;
+        const ranged = !!main && !main.melee;
+        const want = farming ? true : ranged ? false : null;
+        if (want !== null && !!S.closeAtk !== want) {
+          S.closeAtk = want;
+          try { g('save')(); } catch (_) {}
+          post({ t: 'log', msg: `closeAtk: ${want ? 'Luyện Công → bật Đánh tiếp cận' : 'không Luyện Công, đánh xa → tắt Đánh tiếp cận'}` });
+        }
+      }
       // Xoay chiêu trong tháp (xem rotShortSkill): tắt khi có chiêu tầm ngắn hơn tầm quái, ra khỏi tháp bật lại
       {
         const rk = 'vlRotOff';
@@ -1431,7 +1456,7 @@
   // 💰 Cống hiến (#bhGopV + #bhGopVb, 1 vạn = 1 điểm), không quá arg.donateCap vạn mỗi ngày (tính cả phần đã góp hôm nay).
   // Món mua xong gửi vào 📨 Hộp thư ("Cửa hàng bang: 1 Lệnh Bài Dã Tẩu") → chỉ nhận đúng các thư đó, không bấm "Nhận tất cả"
   // (thư Chợ trả đồ phổ hết hạn bày bán… để bạn tự xử lý). Chưa vào bang (không có thẻ Cửa hàng) → 'no-guild'.
-  const GUILD_CAT = { ldt: 'vp', fdl1: 'vp', ttsp: 'vp', thbt: 'vp', tn: 'vp', tdt: 'vp' };
+  const GUILD_CAT = { ldt: 'vp', fdl1: 'vp', ttsp: 'vp', thbt: 'vp', tn: 'vp', tdt: 'vp', cktbk: 'vp' };
   // ---------- 💊 Hoàn của Cửa hàng bang (5 phút / viên, cộng dồn; mua xong vào Hành trang, bấm Dùng) ----------
   // Chỉ mua / dùng loại thật sự có ích cho nhân vật, tính từ chỉ số (R.P) và quái tháp gặp gần nhất (monSeen):
   //  · kháng (Băng / Hỏa / Lôi / Độc Phòng +50%): kháng loại đó còn thiếu ≥ 5 so với mức tối đa
@@ -2125,7 +2150,7 @@
       };
 
       const hoanIds = arg.hoan ? hoanUseful().filter((k) => hoanBag(k) < (arg.hoan.stock ?? 60)) : [];
-      for (const id of [...(arg.items || []), ...hoanIds]) {
+      for (const id of [...(arg.items || []), ...(arg.tbkToken ? ['cktbk'] : []), ...hoanIds]) {
         const cat = GUILD_CAT[id] || 'vp';
         const isHoan = cat === 'hoan';
         if (!(await showCat(cat))) { res.r = 'no-shop'; break; }
@@ -2136,8 +2161,15 @@
         let want = s.max - s.done;
         // Hoàn: không góp thêm vạn, luôn chừa arg.hoan.keep điểm, tích tối đa arg.hoan.stock viên mỗi loại
         if (isHoan) want = Math.min(want, (arg.hoan.stock ?? 60) - hoanBag(id), Math.floor(Math.max(0, points - (arg.hoan.keep ?? 2000)) / s.price));
+        // Tín vật Thiên Bảo Khố (+60 phút / ngày, 1 500 điểm): giữ sẵn 1 cái, không góp vạn để mua
+        const isTok = id === 'cktbk';
+        if (isTok) {
+          const have = (() => { try { return (window.H5.tbkSt && window.H5.tbkSt.khoa && window.H5.tbkSt.khoa.co) | 0; } catch (_) { return 0; } })();
+          want = Math.min(want, Math.max(0, 1 - have), Math.floor(Math.max(0, points - ((arg.tbkToken && arg.tbkToken.keep) ?? 2000)) / s.price));
+          if (want <= 0) continue;
+        }
         // Thiếu điểm → góp vạn trong trần chi hôm nay
-        if (!isHoan && points < want * s.price && (arg.donateCap || 0) > 0) {
+        if (!isHoan && !isTok && points < want * s.price && (arg.donateCap || 0) > 0) {
           const info = await donateInfo();
           const room = info ? Math.min(arg.donateCap - info.done, info.cap - info.done, info.can ?? Infinity) : 0;
           const amount = Math.max(0, Math.min(want * s.price - points, room));
@@ -2148,7 +2180,7 @@
           if (!(await showCat(cat))) { res.r = 'no-shop'; break; }
           s = guildState(id) || s;
         }
-        want = isHoan ? Math.max(0, want) : Math.min(s.max - s.done, Math.floor(points / s.price));
+        want = isHoan || isTok ? Math.max(0, want) : Math.min(s.max - s.done, Math.floor(points / s.price));
         let misses = 0;
         while (want > 0 && misses < 3) {
           // Nút nhiều nhất không quá số cần (×10, ×5, ×6…), không có thì từng cái
@@ -3329,6 +3361,8 @@
       lockInnateFlow().then((res) => post({ t: 'lockInnateResult', ...res }), (err) => post({ t: 'lockInnateResult', r: 'error: ' + err.message }));
     } else if (m.t === 'sellJunk') {
       sellJunkFlow().then((res) => post({ t: 'sellJunkResult', ...res }), (err) => post({ t: 'sellJunkResult', r: 'error: ' + err.message }));
+    } else if (m.t === 'tbkToken') {
+      tbkTokenUse().then((res) => post({ t: 'tbkTokenResult', ...res }), (err) => post({ t: 'tbkTokenResult', r: 'error: ' + err.message }));
     } else if (m.t === 'choSell') {
       choSellFlow(m.arg || {}).then((res) => post({ t: 'choSellResult', ...res }), (err) => post({ t: 'choSellResult', r: 'error: ' + err.message }));
     } else if (m.t === 'choPeek') {
@@ -3550,6 +3584,22 @@
       return (H && H.tbkSt) || null;
     } catch (_) { return null; }
   };
+  const tbkTokenUse = async () => {
+    const H = window.H5;
+    let st = null;
+    try { st = (await H.call('tbk.xem', {})).st; } catch (_) {}
+    const k = st && st.khoa;
+    if (!st || !k) return { r: 'no-state' };
+    if ((+st.con || 0) > 0) return { r: 'has-minutes' };
+    if (!(k.co > 0)) return { r: 'no-token' };
+    if (k.da >= k.max) return { r: 'used-today' };
+    if (k.muon || (+k.nPhut || 0) < (+k.phut || 60) + 10) return { r: 'too-late' };
+    try {
+      const v = await H.call('tbk.khoa', {});
+      if (v && v.st) H.tbkSt = v.st;
+      return { r: 'ok', msg: String((v && v.msg) || ''), left: Math.round(((v && v.st && +v.st.con) || 0) / 60000) };
+    } catch (e) { return { r: 'error: ' + String((e && (e.msg || e.message)) || e).slice(0, 80) }; }
+  };
   const inTbk = () => { try { const R = window.H5.G('R'), t = window.H5.tbkSt; return !!((R && R.zoneShown === 'tbk') || (t && t.dang)); } catch (_) { return false; } };
   const gameModeNow = () => {
     try { const S = window.H5.G('S'), R = window.H5.G('R'); return S ? { m: String(S.mode || ''), tower: !!(R && R.tower) || inTbk(), dg: !!(R && R.dg) } : null; } catch (_) { return null; }
@@ -3558,12 +3608,16 @@
   // vẫn sáng → app tưởng đang leo tháp, không đưa vào lại suốt 25 phút. Nút "Leo Tháp" sáng mà game không ở tháp
   // (hoặc ngược lại) quá 5 giây → báo theo game.
   let modeMismatchSince = 0;
+  // 28/11: game có lại 🗼 Leo Tháp (nút data-msw "thap") bên cạnh 🏛 Thiên Bảo Khố ("tower"). Cả hai đều S.mode = "tower";
+  // Leo Tháp có thêm cờ twThap() của game.
+  const thapOn = () => { try { const f = window.H5.G('twThap'); return typeof f === 'function' && !!f(); } catch (_) { return false; } };
+  const towerLike = (m) => m === 'tower' || m === 'thap';
   const reportedMode = (btn) => {
     const gm = gameModeNow();
     let real = null;
     if (gm && !gm.dg) {
-      if (btn === 'tower' && !gm.tower && gm.m && gm.m !== 'tower') real = gm.m;
-      else if (btn && btn !== 'tower' && gm.tower) real = 'tower';
+      if (towerLike(btn) && !gm.tower && gm.m && gm.m !== 'tower') real = gm.m;
+      else if (btn && !towerLike(btn) && gm.tower) real = thapOn() && !inTbk() ? 'thap' : 'tower';
     }
     if (!real) { modeMismatchSince = 0; return btn; }
     if (!modeMismatchSince) modeMismatchSince = Date.now();
@@ -4158,7 +4212,10 @@
       modeText: realMode !== btnMode ? `${realMode} (nút: ${btnMode})` : on ? on.textContent.trim() : '',
       inTower: screen === 'game' ? ((gm) => (gm ? (gm.tower ? 1 : 0) : -1))(gameModeNow()) : -1,
       // Thiên Bảo Khố: phút còn lại hôm nay (-1 = chưa đọc được), rương đã nhận / tối đa, đang ở trong
-      ...(screen === 'game' ? ((t) => (t ? { tbkLeft: Math.max(0, Math.floor((+t.con || 0) / 60000)) + ((+t.con || 0) > 0 && (+t.con || 0) < 60000 ? 1 : 0), tbkOpen: t.bat === false ? 0 : 1, tbkChest: `${t.ruong | 0}/${t.max | 0}`, tbkIn: inTbk() ? 1 : 0 } : { tbkLeft: -1 }))(tbkState()) : {}),
+      ...(screen === 'game' ? ((t) => (t ? { tbkLeft: Math.max(0, Math.floor((+t.con || 0) / 60000)) + ((+t.con || 0) > 0 && (+t.con || 0) < 60000 ? 1 : 0), tbkOpen: t.bat === false ? 0 : 1, tbkChest: `${t.ruong | 0}/${t.max | 0}`, tbkIn: inTbk() ? 1 : 0,
+        // Boss Hoàng Kim Thiên Bảo đang chờ (hết phút vẫn vào hạ được); Tín vật: đang có / đã dùng hôm nay / tối đa, sắp sang ngày
+        tbkGb: t.gbVao ? 1 : 0, tbkTok: (t.khoa && t.khoa.co) | 0, tbkTokUsed: (t.khoa && t.khoa.da) | 0, tbkTokMax: (t.khoa && t.khoa.max) | 0,
+        tbkTokLate: t.khoa && (t.khoa.muon || (+t.khoa.nPhut || 0) < (+t.khoa.phut || 60) + 10) ? 1 : 0 } : { tbkLeft: -1 }))(tbkState()) : {}),
       cs: screen === 'game' ? rebornNow() : -1,            // số lần đã chuyển sinh (-1 = chưa đọc được)
       hst: screen === 'game' ? horseStoreCount() : 0,     // ngựa loài mới ở Hành trang chờ cất vào Mã Trường
     };

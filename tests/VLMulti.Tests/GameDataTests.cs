@@ -137,7 +137,9 @@ public class ModeRulesTests
     public void Blocked_modes_are_skipped()
     {
         Assert.Equal("dg", ModeRules.Decide("10/40", "2/2", m => m == "quest", Cfg)?.Mode);
-        Assert.Equal("farm", ModeRules.Decide("40/40", "0/2", m => m == "tower", Cfg)?.Mode);
+        // Thiên Bảo Khố đang nghỉ → Leo Tháp; cả hai nghỉ → Luyện Công
+        Assert.Equal("thap", ModeRules.Decide("40/40", "0/2", m => m == "tower", Cfg)?.Mode);
+        Assert.Equal("farm", ModeRules.Decide("40/40", "0/2", m => m is "tower" or "thap", Cfg)?.Mode);
     }
 
     [Fact]

@@ -279,7 +279,7 @@ public sealed class SessionManager : IAsyncDisposable
                     buffTtlSpecial = _settings.BuffTtlSpecial,
                     buffQht = _settings.BuffQht,
                     guildShop = _settings.GuildShop,
-                    guildLdt = _settings.GuildLdt,
+                    guildLdt = _settings.GuildLdt, guildTbkToken = _settings.GuildTbkToken,
                     guildPhucDuyen = _settings.GuildPhucDuyen,
                     guildTtsp = _settings.GuildTtsp,
                     guildThbt = _settings.GuildThbt,
@@ -708,6 +708,7 @@ public sealed class SessionManager : IAsyncDisposable
             if (u.BuffQht is { } b3) _settings.BuffQht = b3;
             if (u.GuildShop is { } g0) _settings.GuildShop = g0;
             if (u.GuildLdt is { } g1) _settings.GuildLdt = g1;
+            if (u.GuildTbkToken is { } gtk) _settings.GuildTbkToken = gtk;
             if (u.GuildPhucDuyen is { } g2) _settings.GuildPhucDuyen = g2;
             if (u.GuildTtsp is { } g3) _settings.GuildTtsp = g3;
             if (u.GuildThbt is { } g4) _settings.GuildThbt = g4;
@@ -1151,7 +1152,7 @@ public sealed record SettingsUpdate(
     bool? AutoDungeon, bool? AutoQuest, string? AutoFallback, int? TowerRest, bool? AutoAssassin = null,
     bool? AutoBoat = null, bool? AutoWeekBoss = null, bool? EventTeacher = null, int? EventTeacherCap = null,
     bool? EventTeacherExchange = null, bool? DailyKnb = null, bool? BuffTtl = null, bool? BuffTtlSpecial = null, bool? BuffQht = null,
-    bool? GuildShop = null, bool? GuildLdt = null, bool? GuildPhucDuyen = null, bool? GuildTtsp = null, bool? GuildThbt = null, int? GuildDonateCap = null,
+    bool? GuildShop = null, bool? GuildLdt = null, bool? GuildTbkToken = null, bool? GuildPhucDuyen = null, bool? GuildTtsp = null, bool? GuildThbt = null, int? GuildDonateCap = null,
     bool? AutoSellJunk = null, int? AutoSellFreeSlots = null,
     int? GuildDailyAmount = null, int? GuildDonateReserve = null, bool? GuildFurnace = null,
     bool? GuildWeekAlert = null, string? KnbMainName = null, int? KnbKeep = null, bool? KnbSendOn = null, bool? KnbOpenBig = null,

@@ -88,6 +88,9 @@ public sealed class AppSettings
     // 🎄 Sự kiện Giáng Sinh (23/11 – 26/12/2026): mỗi 30 phút nhận quà mốc / Hộp quà / quà bảng, ghép Người Tuyết, nâng
     // Khăn Xanh (mua khăn bằng lượng, luôn chừa GsGoldKeepVan vạn) và tặng Ông Già Noel trong giới hạn ngày. Khăn Đỏ tốn
     // KNB (100 / cái, trừ KNB khóa trước): chỉ khi bật GsRedOn, tối đa GsRedKnbDay KNB mỗi ngày mỗi acc.
+    // 🏛 Cửa hàng bang: mua Tín vật Thiên Bảo Khố (1 500 điểm, +60 phút Thiên Bảo Khố, 1 / ngày; giữ sẵn 1 cái, chừa
+    // HoanKeepPoints điểm, không góp vạn để mua) và tự dùng sau khi hết 60 phút đầu
+    public bool GuildTbkToken { get; set; } = true;
     public bool GsOn { get; set; } = true;
     // 🏪 Acc chính (KnbMainName) tự bày bán Đồ phổ ở Chợ (giữ món nâng được Thiên Tứ / đồ môn phái của bạn). Giá: rẻ hơn
     // giá rao thấp nhất 2%, sàn 70% giá rao trung bình; món chưa ai rao thì theo ChoPrices (tên món ghép → KNB, bạn đặt).

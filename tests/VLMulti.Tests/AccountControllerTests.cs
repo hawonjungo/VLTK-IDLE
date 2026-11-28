@@ -287,7 +287,8 @@ public class AccountControllerTests
         var cfg = new AppSettings { AutoModeFallback = ModeRules.Tower };
         var q = new QuestCounts("200/200");
         Assert.Equal(ModeRules.Tower, ModeRules.Decide(q, "0/3", _ => false, cfg, tbkLeft: 40)!.Value.Mode);
-        Assert.Equal(ModeRules.Farm, ModeRules.Decide(q, "0/3", _ => false, cfg, tbkLeft: 0)!.Value.Mode);
+        Assert.Equal(ModeRules.Thap, ModeRules.Decide(q, "0/3", _ => false, cfg, tbkLeft: 0)!.Value.Mode); // hết phút → Leo Tháp
+        Assert.Equal(ModeRules.Tower, ModeRules.Decide(q, "0/3", _ => false, cfg, tbkLeft: 0, tbkBoss: true)!.Value.Mode); // Boss Thiên Bảo chờ
         Assert.Equal(ModeRules.Tower, ModeRules.Decide(q, "0/3", _ => false, cfg, tbkLeft: -1)!.Value.Mode); // chưa đọc được: thử
     }
 
@@ -532,8 +533,8 @@ public class AccountControllerTests
         t = RunUntilMode(ctl, page, t, done, "dg");
         t = Run(ctl, t.AddSeconds(3), 6, Status("game", mode: "dg", dt: "200/200", pb: "2/4", ldtHave: "0", ldtUsed: "160/160", ldtBuy: "100/100"));
         var steps = ctl.AutoChain(t);
-        // Nhiệm Vụ, Phó Bản, Đi thuyền, Boss tuần, Sát Thủ, Leo Tháp, Luyện Công
-        Assert.Equal(new[] { "done", "current", "todo", "todo", "todo", "todo", "todo" }, steps.Select(x => x.State));
+        // Nhiệm Vụ, Phó Bản, Đi thuyền, Boss tuần, Sát Thủ, Thiên Bảo Khố, Leo Tháp, Luyện Công
+        Assert.Equal(new[] { "done", "current", "todo", "todo", "todo", "todo", "todo", "todo" }, steps.Select(x => x.State));
         Assert.Contains("▶ Phó Bản (còn 2/4)", ctl.AutoChainText(t));
 
         // Hết lượt Phó bản → Leo Tháp
@@ -561,8 +562,8 @@ public class AccountControllerTests
         Assert.Equal("rest", rest.State);
         Assert.StartsWith("nghỉ tới", rest.Detail);
         int sent = ModeCommands(page).Count;
-        t = Run(ctl, t, 30 * 60, Tw("farm"));          // đang nghỉ: ở Luyện Công
-        Assert.Equal(sent, ModeCommands(page).Count);
+        t = Run(ctl, t, 30 * 60, Tw("farm"));          // Thiên Bảo Khố đang nghỉ: chỉ thử Leo Tháp, không vào lại Thiên Bảo Khố
+        Assert.All(ModeCommands(page).Skip(sent), m => Assert.Equal("thap", m));
         RunUntilMode(ctl, page, t.AddMinutes(95), Tw("farm"), "tower"); // hết 2 giờ → lại Leo Tháp
     }
 
@@ -941,7 +942,7 @@ public class AccountControllerTests
         Assert.Equal(n, ModeCommands(page).Count); // chưa đủ 2 phút: chờ
         t = Run(ctl, t, 60, Tw("tower", 0));
         Assert.Equal("tower", ModeCommands(page).Last());
-        Assert.Contains(ctl.Activity.Items, e => e.Text.StartsWith("🗼 Chế độ Leo Tháp mà nhân vật không ở trong tháp"));
+        Assert.Contains(ctl.Activity.Items, e => e.Text.StartsWith("🗼 Chế độ Thiên Bảo Khố mà nhân vật không ở trong"));
         // Vào lại được → thôi
         int m = ModeCommands(page).Count;
         Run(ctl, t, 5 * 60, Tw("tower", 1));
@@ -1724,7 +1725,7 @@ public class AccountControllerTests
         Result("weekClaim", "ok: Nhận rương tuần", t);
         Assert.Contains(ctl.Activity.Items, e => e.Text == "🎁 Nhận rương Boss tuần");
         Run(ctl, t, 60, Ev("farm", "0/3", "0/3"));
-        Assert.Equal("tower", ModeCommands(page).Last());
+        Assert.Contains("tower", ModeCommands(page)); // xong Boss tuần → Thiên Bảo Khố
     }
 
     [Fact]

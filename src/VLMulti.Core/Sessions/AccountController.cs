@@ -251,7 +251,16 @@ public sealed class AccountController
     // ---------- Lệnh gửi vào trang ----------
 
     // Lệnh thực hiện trong trang: "mode" (arg = farm/dg/quest/tower), "enter", "login", "kite"
-    public void RunCommand(string name, object? arg = null) => Post(new { t = "cmd", name, arg });
+    public void RunCommand(string name, object? arg = null)
+    {
+        if (name == "mode" && arg is string m && ModeRules.IsTowerLike(m)) { _towerCmdAt = _lastNow == default ? DateTime.Now : _lastNow; _towerEnteredSinceCmd = false; }
+        Post(new { t = "cmd", name, arg });
+    }
+    // Lúc vừa bấm Leo Tháp / Thiên Bảo Khố, game lướt qua Luyện Công một khoảnh khắc (28/11: đổi giữa 2 chế độ "tower") →
+    // trong TowerFlickerGrace sau lệnh, tháp → Luyện Công không phải chết, Luyện Công → tháp không phải "không do luật"
+    private DateTime _towerCmdAt;
+    private bool _towerEnteredSinceCmd; // đã thật sự ở trong tháp kể từ lệnh → ra là chết thật
+    private static readonly TimeSpan TowerFlickerGrace = TimeSpan.FromSeconds(30);
 
     // Bạn bấm nút cho acc này: 🔁 Auto = bắt đầu vòng tự động: nhận quà, mua lệnh bài → Nhiệm Vụ → Phó Bản → Đi thuyền →
     // Boss tuần → Sát Thủ → Leo Tháp → (chết nhanh) Luyện Công → lại Tháp.
@@ -261,8 +270,8 @@ public sealed class AccountController
     {
         _userModeAt = now;
         ResumeAway();
-        Account.StayInTower = code == ModeRules.Tower;
-        if (code == ModeRules.Tower) { _fastDeaths.Clear(); _modeBlockedUntil.Remove(ModeRules.Tower); }
+        Account.StayInTower = ModeRules.IsTowerLike(code);
+        if (ModeRules.IsTowerLike(code)) { _fastDeaths.Clear(); _modeBlockedUntil.Remove(code); }
         _modeBlockedUntil.Remove(code);
         if (code == ModeRules.Auto)
         {
@@ -338,6 +347,8 @@ public sealed class AccountController
             : Assassin.Length > 0 ? $"còn {AssassinTokens} lệnh bài" : "";
 
         var towerState = State(ModeRules.Tower, cfg.AutoModeFallback == ModeRules.Tower, false);
+        var thapState = State(ModeRules.Thap, cfg.AutoModeFallback == ModeRules.Tower, false);
+        var thapDetail = thapState == "rest" ? Until(ModeRules.Thap) : thapState == "current" && TowerFloor is { } tf ? $"tầng {tf}" : "";
         var towerDetail = towerState == "rest" ? Until(ModeRules.Tower)
             : towerState == "current" ? string.Join(" · ", new[]
                 {
@@ -355,7 +366,8 @@ public sealed class AccountController
             boatStep,
             weekStep,
             new ChainStep(ModeRules.Assassin, "Sát Thủ", stState, stDetail),
-            new ChainStep(ModeRules.Tower, "Leo Tháp", towerState, towerDetail),
+            new ChainStep(ModeRules.Tower, "Thiên Bảo Khố", towerState, TbkLeft >= 0 ? string.Join(" · ", new[] { towerDetail, $"còn {TbkLeft} phút", TbkChest.Length > 0 ? $"{TbkChest} rương" : "" }.Where(x => x.Length > 0)) : towerDetail),
+            new ChainStep(ModeRules.Thap, "Leo Tháp", thapState, thapDetail),
             new ChainStep(ModeRules.Farm, "Luyện Công", farmState, ""),
         };
     }
@@ -542,6 +554,9 @@ public sealed class AccountController
                 case "gsResult":
                     OnGsResult(m, now);
                     break;
+                case "tbkTokenResult":
+                    OnTbkTokenResult(m, now);
+                    break;
                 case "buildSpent":
                 {
                     var parts = new[] { Str(m, "attr"), Str(m, "sk") }.Where(x => x.Length > 0);
@@ -697,6 +712,7 @@ public sealed class AccountController
                         if (f / TowerLogEvery > previousFloor.Value / TowerLogEvery) Note(now, $"🗼 Lên tầng {f}");
                     }
                     _lastTowerFloor = f;
+                    _towerEnteredSinceCmd = true;
                 }
             }
 
@@ -729,9 +745,13 @@ public sealed class AccountController
             ApplyHunt(Str(s, "hunt"), now);
             ApplyGoldBoss(Str(s, "gbw"), now);
             InTower = s.TryGetProperty("inTower", out var it) && it.ValueKind == JsonValueKind.Number ? it.GetInt32() : -1;
+            if (InTower == 1) _towerEnteredSinceCmd = true;
             // 🏛 Thiên Bảo Khố: phút còn lại hôm nay (-1 = chưa đọc được), rương đã nhận / tối đa
             TbkLeft = s.TryGetProperty("tbkLeft", out var tl) && tl.ValueKind == JsonValueKind.Number ? tl.GetInt32() : -1;
             TbkChest = s.TryGetProperty("tbkChest", out var tc) && tc.ValueKind == JsonValueKind.String ? tc.GetString() ?? "" : TbkChest;
+            int I(string k) => s.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+            TbkBoss = I("tbkGb") == 1;
+            (TbkTok, TbkTokUsed, TbkTokMax, TbkTokLate) = (I("tbkTok"), I("tbkTokUsed"), I("tbkTokMax"), I("tbkTokLate") == 1);
             Reborn = s.TryGetProperty("cs", out var cs) && cs.ValueKind == JsonValueKind.Number ? cs.GetInt32() : -1;
             HorsesToStore = s.TryGetProperty("hst", out var hst) && hst.ValueKind == JsonValueKind.Number ? hst.GetInt32() : 0;
             InnateUnlocked = s.TryGetProperty("innate", out var inn) && inn.ValueKind == JsonValueKind.Number ? inn.GetInt32() : 0;
@@ -746,7 +766,7 @@ public sealed class AccountController
             }
 
             var modeCode = Str(s, "mode");
-            if (modeCode == "tower" && ModeCode != "tower")
+            if (ModeRules.IsTowerLike(modeCode) && !ModeRules.IsTowerLike(ModeCode))
             {
                 _towerEnteredAt = now;
                 // Vừa vào tháp: vòng chạy (ví dụ hình vuông) bắt đầu lại từ bước đầu,
@@ -1188,7 +1208,7 @@ public sealed class AccountController
         {
             case ("login", "ok"): SetStatus("Đang đăng nhập…", StatusLevel.Warn); break;
             case ("enter", "ok"): SetStatus("Đang vào game…", StatusLevel.Warn); break;
-            case (_, "ok"): SetStatus("Đã nhận lệnh", StatusLevel.Ok); break;
+            case (_, var ok) when ok.StartsWith("ok"): SetStatus("Đã nhận lệnh", StatusLevel.Ok); break;
             case (_, "already"): SetStatus("Đã ở sẵn", StatusLevel.Ok); break;
             case (_, "not-in-game"): SetStatus("Chưa vào game", StatusLevel.Warn); break;
             case (_, "not-ready"): SetStatus("Chưa sẵn sàng", StatusLevel.Warn); break;
@@ -1274,6 +1294,7 @@ public sealed class AccountController
         SuperviseHorseStore(now);
         SuperviseHoan(now, boss: false);
         SuperviseGs(now);
+        SuperviseTbkToken(now);
         SuperviseSellJunk(now);
         SuperviseKnbTransfer(now);
         SuperviseStuck(now);
@@ -1423,10 +1444,10 @@ public sealed class AccountController
             Stats.ResetActivity(now);
         }
         if (!on || bossSoon || !L.Worth) return false;
-        if (ModeCode is not (ModeRules.Tower or ModeRules.Farm) || _ldtBuyingSince is not null || EventRunning(now) || AssassinActive) return false;
+        if (ModeCode is not (ModeRules.Tower or ModeRules.Thap or ModeRules.Farm) || _ldtBuyingSince is not null || EventRunning(now) || AssassinActive) return false;
         if (now - _landCmdAt < LandCmdGap) return true; // đang vào: đừng để vòng 🔁 đưa lại vào tháp
         _landCmdAt = now;
-        if (InTower == 1 || ModeCode == ModeRules.Tower)
+        if (InTower == 1 || ModeRules.IsTowerLike(ModeCode))
         {
             // Game chỉ cho vào lãnh địa khi đã ra khỏi tháp
             Log.Write($"[{Account.Id}] land: tower -> farm to enter");
@@ -1712,7 +1733,7 @@ public sealed class AccountController
     // ---------- Luật tự đổi chế độ (acc có bật 🔁) ----------
 
     private bool IsModeBlocked(string mode, DateTime now) =>
-        (mode == ModeRules.Tower && TowerHeldForReborn(SettingsProvider?.Invoke()))
+        (ModeRules.IsTowerLike(mode) && TowerHeldForReborn(SettingsProvider?.Invoke()))
         || (_modeBlockedUntil.TryGetValue(mode, out var until) && now < until);
 
     // Chế độ đổi mà không phải do luật yêu cầu:
@@ -1721,6 +1742,12 @@ public sealed class AccountController
     //  - Còn lại (game tự đẩy ra khi hết lượt…): tạm không đưa acc vào lại chế độ cũ, tránh đổi qua đổi lại
     private void OnModeChanged(string from, string to, DateTime now)
     {
+        if (now - _towerCmdAt < TowerFlickerGrace && !_towerEnteredSinceCmd && (ModeRules.IsTowerLike(from) || ModeRules.IsTowerLike(to))
+            && to != _pendingAutoMode && (to == ModeRules.Farm || ModeRules.IsTowerLike(to)))
+        {
+            Log.Write($"[{Account.Id}] mode {from} -> {to} ngay sau lệnh vào tháp – bỏ qua");
+            return;
+        }
         if (to == _pendingAutoMode)
         {
             _pendingAutoMode = null;
@@ -1744,13 +1771,13 @@ public sealed class AccountController
         if (from == ModeRules.Tower && to == ModeRules.Farm && !byYou && TbkLeft == 0)
         {
             // Hết 60 phút Thiên Bảo Khố hôm nay: game tự về Luyện Công – không phải chết
-            Log.Write($"[{Account.Id}] tbk: hết phút hôm nay ({TbkChest} rương) → Luyện Công");
-            Note(now, $"🏛 Hết phút Thiên Bảo Khố hôm nay ({TbkChest} rương) – Luyện Công", StatusLevel.Ok);
+            Log.Write($"[{Account.Id}] tbk: hết phút hôm nay ({TbkChest} rương)");
+            if (_tbkDoneNoted != VnDate(now)) { _tbkDoneNoted = VnDate(now); Note(now, $"🏛 Hết phút Thiên Bảo Khố hôm nay ({TbkChest} rương)", StatusLevel.Ok); }
             return;
         }
-        if (from == ModeRules.Tower && to == ModeRules.Farm && !byYou)
+        if (ModeRules.IsTowerLike(from) && to == ModeRules.Farm && !byYou)
         {
-            OnTowerDeath(now);
+            OnTowerDeath(now, from);
             return;
         }
 
@@ -1799,7 +1826,7 @@ public sealed class AccountController
         }
     }
 
-    private void OnTowerDeath(DateTime now)
+    private void OnTowerDeath(DateTime now, string mode = ModeRules.Thap)
     {
         var cfg = SettingsProvider?.Invoke() ?? new AppSettings();
         var lived = now - _towerEnteredAt;
@@ -1820,7 +1847,7 @@ public sealed class AccountController
             // nhanh ở đúng tầng đó 3 lượt) → báo một lần để bạn nâng đồ / kỹ năng.
             if (_wallFloor == deathKey) _wallRests++; else (_wallFloor, _wallRests) = (deathKey, 1);
             var rest = TimeSpan.FromMinutes(cfg.TowerRestMinutes);
-            _modeBlockedUntil[ModeRules.Tower] = now + rest;
+            _modeBlockedUntil[mode] = now + rest;
             if (_wallRests == 3)
                 Raise("tower-wall", $"Kẹt ở tầng {floor}: nghỉ rồi vào lại vẫn chết nhanh {_wallRests} lượt liền – nên nâng đồ / kỹ năng (vẫn nghỉ {Minutes(rest)} mỗi lượt như cài đặt)");
             else
@@ -1842,6 +1869,35 @@ public sealed class AccountController
     public int InTower { get; private set; } = -1;
     public int TbkLeft { get; private set; } = -1;   // 🏛 phút Thiên Bảo Khố còn lại hôm nay (-1 = chưa đọc được)
     public string TbkChest { get; private set; } = "";
+    public bool TbkBoss { get; private set; }         // Boss Hoàng Kim Thiên Bảo đang chờ (hết phút vẫn vào hạ được)
+    public int TbkTok { get; private set; }           // Tín vật Thiên Bảo Khố đang có
+    public int TbkTokUsed { get; private set; }
+    public int TbkTokMax { get; private set; }
+    public bool TbkTokLate { get; private set; }      // sắp sang ngày mới: dùng Tín vật thì phí
+    private DateTime _tbkTokAt;
+    private bool _tbkTokPending;
+    private DateOnly _tbkDoneNoted;
+
+    // 🏛 Tín vật Thiên Bảo Khố (+60 phút / ngày): hết 60 phút đầu, còn Tín vật, chưa dùng đủ hôm nay, còn đủ giờ trước 0h → dùng
+    private void SuperviseTbkToken(DateTime now)
+    {
+        var cfg = SettingsProvider?.Invoke();
+        if (cfg is null || !cfg.GuildTbkToken || Screen != "game" || Away || EventRunning(now)) return;
+        if (_tbkTokPending && now - _tbkTokAt < TimeSpan.FromMinutes(2)) return;
+        _tbkTokPending = false;
+        if (TbkLeft != 0 || TbkTok <= 0 || TbkTokUsed >= TbkTokMax || TbkTokLate || now - _tbkTokAt < TimeSpan.FromMinutes(10)) return;
+        _tbkTokAt = now;
+        _tbkTokPending = true;
+        Post(new { t = "tbkToken" });
+    }
+
+    private void OnTbkTokenResult(JsonElement m, DateTime now)
+    {
+        _tbkTokPending = false;
+        var r = Str(m, "r");
+        Log.Write($"[{Account.Id}] tbk token: {r} {Str(m, "msg")}");
+        if (r == "ok") Note(now, $"🏛 Dùng Tín vật Thiên Bảo Khố: thêm giờ ({Raw(m, "left")} phút)" , StatusLevel.Ok);
+    }
     private DateTime? _towerAbsentSince;
     private DateTime _towerAbsentFixAt;
 
@@ -1849,9 +1905,9 @@ public sealed class AccountController
     // → bấm lại Leo Tháp (trang tự bấm Luyện Công rồi Leo Tháp nếu nút đã sáng)
     private void SuperviseTowerPresence(DateTime now)
     {
-        bool absent = Screen == "game" && ModeCode == ModeRules.Tower && InTower == 0 && !AssassinActive && !IsModeBlocked(ModeRules.Tower, now);
+        bool absent = Screen == "game" && ModeRules.IsTowerLike(ModeCode) && InTower == 0 && !AssassinActive && !IsModeBlocked(ModeCode, now);
         if (!absent) { _towerAbsentSince = null; return; }
-        if (TbkLeft == 0)
+        if (ModeCode == ModeRules.Tower && TbkLeft == 0 && !TbkBoss)
         {
             // Hết phút Thiên Bảo Khố mà vẫn ở chế độ "tower": game không đưa vào nữa → về Luyện Công, không bấm lại
             _towerAbsentSince = null;
@@ -1865,20 +1921,22 @@ public sealed class AccountController
         if (now - _towerAbsentSince < TimeSpan.FromMinutes(2) || now - _towerAbsentFixAt < TimeSpan.FromMinutes(3)) return;
         _towerAbsentFixAt = now;
         Log.Write($"[{Account.Id}] tower stuck: chế độ Leo Tháp nhưng không ở trong tháp {(now - _towerAbsentSince.Value).TotalMinutes:0} phút → vào lại");
-        Note(now, "🗼 Chế độ Leo Tháp mà nhân vật không ở trong tháp – vào lại tháp", StatusLevel.Warn);
-        RunCommand("mode", ModeRules.Tower);
+        Note(now, $"🗼 Chế độ {ModeRules.Label(ModeCode)} mà nhân vật không ở trong – vào lại", StatusLevel.Warn);
+        RunCommand("mode", ModeCode);
     }
 
     private void SuperviseTowerReturn(DateTime now)
     {
         if (!Account.StayInTower || Account.AutoMode || Screen != "game" || ModeCode != ModeRules.Farm) return;
-        if (now < _towerReturnAt || IsModeBlocked(ModeRules.Tower, now) || now - _lastTowerCmd < TowerCmdGap || TbkLeft == 0) return;
+        // Bạn chọn tháp (không bật 🔁): Thiên Bảo Khố khi còn phút, hết phút thì Leo Tháp
+        var back = TbkLeft == 0 && !TbkBoss ? ModeRules.Thap : ModeRules.Tower;
+        if (now < _towerReturnAt || IsModeBlocked(back, now) || now - _lastTowerCmd < TowerCmdGap) return;
         _lastTowerCmd = now;
-        _pendingAutoMode = ModeRules.Tower;
+        _pendingAutoMode = back;
         _lastAutoModeCmd = now;
         Log.Write($"[{Account.Id}] back to tower");
-        SetStatus("🗼 Vào lại tháp", StatusLevel.Ok);
-        RunCommand("mode", ModeRules.Tower);
+        SetStatus($"🗼 Vào lại {ModeRules.Label(back)}", StatusLevel.Ok);
+        RunCommand("mode", back);
     }
 
     private void SuperviseAutoMode(DateTime now)
@@ -1916,7 +1974,7 @@ public sealed class AccountController
         // Hôm nay đã thử mua lệnh bài rồi: không tính "còn mua được" nữa, tránh quay lại Nhiệm Vụ khi đã hết tiền
         var quest = _ldtTriedDay == now.Date ? QuestCounts with { LdtBuy = "" } : QuestCounts;
         if (ModeRules.Decide(quest, PhoBan, m => IsModeBlocked(m, now) || EventTooCloseToBossHk(m, now), s,
-                             AssassinTokens, BoatLeft, WeekBossLeft, TbkLeft) is not { } want) return;
+                             AssassinTokens, BoatLeft, WeekBossLeft, TbkLeft, TbkBoss) is not { } want) return;
 
         // Bước Sát Thủ / Đi thuyền / Boss tuần = ở Luyện Công rồi bấm nút trong bảng Nhiệm vụ
         // (SuperviseAssassin / SuperviseEvents); chưa ở Luyện Công thì chuyển sang trước
@@ -2340,7 +2398,7 @@ public sealed class AccountController
     {
         var land = LandJewelWanted();
         if (land.Length > 0) return land;
-        bool fight = ModeCode is ModeRules.Tower or ModeRules.Dungeon || BossHkSchedule(now) || BossHkSchedule(now + BossPrepAhead)
+        bool fight = ModeCode is ModeRules.Tower or ModeRules.Thap or ModeRules.Dungeon || BossHkSchedule(now) || BossHkSchedule(now + BossPrepAhead)
                      || AssassinActive || EventRunning(now) || _eventPhase is not null || _assassinPhase;
         if (fight) return "power";
         // 24/11, bạn dặn: Hồng Ảnh chỉ khi làm việc để lên cấp (Luyện Công, Nhiệm vụ Dã Tẩu, Lửa trại – ở trên), và 10 phút
@@ -2459,7 +2517,7 @@ public sealed class AccountController
         if (!TowerHeldForReborn(cfg)) { _rebornHoldNoted = false; return; }
 
         // Đang ở tháp: ra Luyện Công (đánh dấu là lệnh của app, không tính là chết trong tháp)
-        if (ModeCode == ModeRules.Tower)
+        if (ModeRules.IsTowerLike(ModeCode))
         {
             if (AssassinActive || EventRunning(now) || now - _rebornFarmAt < TimeSpan.FromMinutes(3)) return;
             _rebornFarmAt = now;
@@ -2583,7 +2641,7 @@ public sealed class AccountController
 
     private static readonly Dictionary<string, string> GuildItemNames = new()
     {
-        ["ldt"] = "Lệnh Bài Dã Tẩu", ["fdl1"] = "Bình Phúc Duyên Lộ", ["ttsp"] = "Tiên Thảo Lộ Đặc Biệt", ["thbt"] = "Tinh Hồng Bảo Thạch",
+        ["cktbk"] = "Tín vật Thiên Bảo Khố", ["ldt"] = "Lệnh Bài Dã Tẩu", ["fdl1"] = "Bình Phúc Duyên Lộ", ["ttsp"] = "Tiên Thảo Lộ Đặc Biệt", ["thbt"] = "Tinh Hồng Bảo Thạch",
         ["h_tm"] = "Trường Mệnh Hoàn", ["h_gt"] = "Gia Tốc Hoàn", ["h_ctr"] = "Cao Trung Hoàn", ["h_cth"] = "Cao Thiểm Hoàn",
         ["h_bp"] = "Băng Phòng Hoàn", ["h_hp"] = "Hỏa Phòng Hoàn", ["h_lp"] = "Lôi Phòng Hoàn", ["h_dp"] = "Độc Phòng Hoàn", ["h_pt"] = "Phi Tốc Hoàn",
     };
@@ -2707,7 +2765,7 @@ public sealed class AccountController
             if (cfg.GuildTtsp) items.Add("ttsp");
             if (cfg.GuildThbt) items.Add("thbt");
         }
-        if (items.Count == 0 && !cfg.HoanOn && cfg.GuildDailyAmount <= 0 && !cfg.GuildFurnace && !cfg.GuildWeekAlert) return;
+        if (items.Count == 0 && !cfg.HoanOn && !cfg.GuildTbkToken && cfg.GuildDailyAmount <= 0 && !cfg.GuildFurnace && !cfg.GuildWeekAlert) return;
         var vn = now.ToUniversalTime().AddHours(7);
         if (_guildDoneDay == DateOnly.FromDateTime(vn) || vn.TimeOfDay < TimeSpan.FromMinutes(10)) return;
         if (_guildPending && now - _guildLastTry < TimeSpan.FromMinutes(3)) return;
@@ -2725,6 +2783,7 @@ public sealed class AccountController
                 dailyAmount = cfg.GuildDailyAmount, reserve = cfg.GuildDonateReserve,
                 furnace = cfg.GuildFurnace, keep = GuildFurnaceKeep,
                 hoan = cfg.HoanOn ? new { keep = cfg.HoanKeepPoints, stock = 60 } : null,
+                tbkToken = cfg.GuildTbkToken ? new { keep = cfg.HoanKeepPoints } : null,
             },
         });
     }
