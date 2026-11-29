@@ -269,3 +269,24 @@ public class TowerTrackerTests
         Assert.Equal(540, t.LastFloor);
     }
 }
+
+public class AccountSlotsTests
+{
+    [Fact]
+    public void Old_four_account_settings_keep_their_accounts_and_get_four_disabled_slots()
+    {
+        var cfg = new VLMulti.Core.Settings.AppSettings();
+        cfg.Accounts = Enumerable.Range(1, 4).Select(i => new VLMulti.Core.Settings.AccountSlot { Id = $"acc{i}", Name = $"Acc {i}", CharName = $"Char{i}", Enabled = true }).ToList();
+        cfg.SlotOrder = cfg.Accounts.Select(a => a.Id).ToList();
+        cfg.Normalize();
+        Assert.Equal(8, cfg.Accounts.Count);
+        Assert.Equal(new[] { "Char1", "Char2", "Char3", "Char4" }, cfg.Accounts.Take(4).Select(a => a.CharName));
+        Assert.All(cfg.Accounts.Take(4), a => Assert.True(a.Enabled));
+        Assert.All(cfg.Accounts.Skip(4), a => { Assert.False(a.Enabled); Assert.True(a.AutoMode); });
+        Assert.Equal(new[] { "acc5", "acc6", "acc7", "acc8" }, cfg.Accounts.Skip(4).Select(a => a.Id));
+        Assert.Equal(8, cfg.SlotOrder.Count);
+        cfg.Normalize(); // chạy lại không đổi gì
+        Assert.Equal(8, cfg.Accounts.Count);
+        Assert.Equal("Char1", cfg.Accounts[0].CharName);
+    }
+}

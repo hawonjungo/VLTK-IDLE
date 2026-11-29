@@ -4,7 +4,10 @@ namespace VLMulti.Core.Settings;
 
 public sealed class AppSettings
 {
-    public const int AccountCount = 4;
+    // 29/11: game cho 8 tài khoản mỗi IP (bỏ giới hạn 4 / máy) → tối đa 8 acc. Cài đặt cũ 4 acc được giữ nguyên, chỉ thêm ô
+    // acc5–acc8 (tắt, chờ bạn nhập tài khoản – xem Normalize)
+    public const int AccountCount = 8;
+    public const int StartEnabledAccounts = 4;
 
     public string GameUrl { get; set; } = "https://volamidle.pages.dev/";
     public List<AccountSlot> Accounts { get; set; } = DefaultAccounts();
@@ -153,14 +156,18 @@ public sealed class AppSettings
 
     public void Normalize()
     {
-        var ids = Accounts.Select(a => a.Id).ToList();
-        if (Accounts.Count != AccountCount
-            || ids.Any(string.IsNullOrWhiteSpace)
-            || ids.Distinct().Count() != AccountCount)
+        // Không bao giờ xoá acc đang có (trước đây số acc khác 4 là tạo lại cả danh sách → mất tên nhân vật, cài đặt riêng):
+        // bỏ ô hỏng / trùng, thêm ô còn thiếu tới AccountCount (tắt sẵn, bật 🔁 – nhập tài khoản rồi bật acc)
+        var seen = new HashSet<string>();
+        Accounts = (Accounts ?? new()).Where(a => a is not null && !string.IsNullOrWhiteSpace(a.Id) && seen.Add(a.Id)).ToList();
+        if (Accounts.Count == 0) { Accounts = DefaultAccounts(); seen = Accounts.Select(a => a.Id).ToHashSet(); }
+        for (int i = 1; Accounts.Count < AccountCount && i < 100; i++)
         {
-            Accounts = DefaultAccounts();
-            ids = Accounts.Select(a => a.Id).ToList();
+            var id = $"acc{i}";
+            if (seen.Add(id)) Accounts.Add(new AccountSlot { Id = id, Name = $"Acc {i}", Selected = true, Enabled = false, AutoMode = true });
         }
+        if (Accounts.Count > AccountCount) Accounts = Accounts.Take(AccountCount).ToList();
+        var ids = Accounts.Select(a => a.Id).ToList();
         foreach (var a in Accounts.Where(a => string.IsNullOrWhiteSpace(a.Name)))
             a.Name = a.Id;
         // Luôn còn ít nhất 1 acc đang bật
@@ -211,7 +218,7 @@ public sealed class AppSettings
     // Mặc định 3 acc ở khung nhỏ nằm trong nhóm điều khiển, acc ở khung lớn thì không
     private static List<AccountSlot> DefaultAccounts() =>
         Enumerable.Range(1, AccountCount)
-            .Select(i => new AccountSlot { Id = $"acc{i}", Name = $"Acc {i}", Selected = i > 1 })
+            .Select(i => new AccountSlot { Id = $"acc{i}", Name = $"Acc {i}", Selected = i > 1, Enabled = i <= StartEnabledAccounts, AutoMode = i > StartEnabledAccounts })
             .ToList();
 }
 
