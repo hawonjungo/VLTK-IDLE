@@ -3911,7 +3911,8 @@
   // Đọc một thẻ của bảng Nhiệm vụ; không ra số thì báo
   const readOrReport = (what, tab, read) => {
     const v = read(tab);
-    if (!v) reportUnreadable(what, tabText(tab));
+    // Acc mới cấp thấp: game ghi "Chưa mở phó bản nào. 🔒 … cấp 20" – chưa tới cấp, không phải đổi giao diện (29/11)
+    if (!v && !(what === 'dungeons' && /Chưa mở phó bản nào/.test(tabText(tab)))) reportUnreadable(what, tabText(tab));
     return v;
   };
 
