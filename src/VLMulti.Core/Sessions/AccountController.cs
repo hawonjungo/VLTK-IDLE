@@ -117,6 +117,7 @@ public sealed class AccountController
     {
         Account = account;
         _page = page;
+        Tower.Seed(account.LastTowerFloor);
     }
 
     public AccountSlot Account { get; }
@@ -700,6 +701,7 @@ public sealed class AccountController
             var floorMatch = TowerFloorPattern.Match(Str(s, "zone"));
             int? floor = floorMatch.Success ? int.Parse(floorMatch.Groups[1].Value) : null;
             var previousFloor = TowerFloor;
+            if (floor is { } lf && lf != Account.LastTowerFloor) Account.LastTowerFloor = lf; // lưu (SessionManager ghi mỗi 50 tầng)
             if (Tower.Update(now, floor))
             {
                 changed = true;

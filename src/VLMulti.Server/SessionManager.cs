@@ -84,11 +84,12 @@ public sealed class SessionManager : IAsyncDisposable
         c.CredentialProvider = id => { lock (_gate) return _credentials.Get(id); };
         c.Problem += (key, message) => Raise(key, acc, message);
         // Tên nhân vật, môn phái mới → lưu cài đặt (tiền/cấp đổi liên tục thì không cần lưu)
-        var saved = (acc.CharName, acc.Sect, acc.MainEqt);
+        // Tầng tháp: lưu mỗi 50 tầng (không ghi file mỗi lần lên tầng)
+        var saved = (acc.CharName, acc.Sect, acc.MainEqt, (acc.LastTowerFloor ?? 0) / 50);
         c.InfoChanged += () =>
         {
-            if (saved == (acc.CharName, acc.Sect, acc.MainEqt)) return;
-            saved = (acc.CharName, acc.Sect, acc.MainEqt);
+            if (saved == (acc.CharName, acc.Sect, acc.MainEqt, (acc.LastTowerFloor ?? 0) / 50)) return;
+            saved = (acc.CharName, acc.Sect, acc.MainEqt, (acc.LastTowerFloor ?? 0) / 50);
             lock (_gate) _settingsDirty = true;
         };
         c.LootFound += (src, text) => OnLoot(acc, src, text);
@@ -216,7 +217,11 @@ public sealed class SessionManager : IAsyncDisposable
                     phoBan = c.PhoBan,
                     mode = c.Maintenance ? "🛠 Bảo trì" : c.ModeText,
                     modeCode = c.ModeCode,
-                    tower = c.TowerFloor,
+                    // Tầng gần nhất (cả khi đang ngoài tháp), đang ở trong tháp không, số tầng lên trong 1 giờ qua
+                    tower = c.Tower.LastFloor,
+                    inTower = c.TowerFloor is not null,
+                    climbed1h = c.Tower.ClimbedLastHour(now) is { } cl ? (int?)cl.Floors : null,
+                    climbedMins = c.Tower.ClimbedLastHour(now) is { } cm ? (int?)Math.Round((now - cm.Since).TotalMinutes) : null,
                     ratePerHour = st.GoldPerHour(now) is { } r ? MoneyParser.Format((long)r) : null,
                     floorsPerHour = c.Tower.FloorsPerHour(now) is { } fr ? (int?)Math.Round(fr) : null,
                     towerFalls = c.Tower.Falls,

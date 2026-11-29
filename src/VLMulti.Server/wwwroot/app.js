@@ -247,12 +247,17 @@ function accCard(a) {
     [row, selecting ? null : log, open ? accDetail(a) : null]);
 }
 
+// Tầng tháp: tầng gần nhất (🗼 = đang ở trong tháp); số tầng lên trong 1 giờ qua (theo dõi chưa đủ 1 giờ thì ghi số phút)
+const nVi = (n) => Number(n).toLocaleString('vi-VN');
+const towerText = (a) => (a.tower != null ? `${nVi(a.tower)}${a.inTower ? ' 🗼' : ''}` : null);
+const climbText = (a) => (a.climbed1h == null ? (a.tower != null ? 'đang đo' : null)
+  : `+${nVi(a.climbed1h)}` + (a.climbedMins != null && a.climbedMins < 55 ? ` (${a.climbedMins} phút)` : ''));
 function accDetail(a) {
   const tile = (k, v, cls) => h('div', { class: 'tile' }, [h('div', { class: 'k', text: k }), h('div', { class: 'v' + (cls ? ' ' + cls : ''), text: fmt(v) })]);
   const doPho = a.doPho || [];
   const stats = h('div', { class: 'stats' }, [
-    tile('Tầng tháp', a.tower),
-    tile('Tầng/giờ', a.floorsPerHour),
+    tile('Tầng tháp', towerText(a)),
+    tile('Lên 1 giờ qua', climbText(a)),
     tile('Vạn/giờ', a.ratePerHour),
     tile('Hòm đồ', a.bagUsed != null ? `${a.bagUsed}/${a.bagMax}` : null, a.bagFull ? 'warn' : null),
     tile('KNB · khóa', a.knb != null ? `${short(a.knb)} · ${short(a.knbLocked ?? 0)}` : null),
@@ -769,7 +774,7 @@ const COLUMNS = [
   ['Phó bản', (a) => a.phoBan], ['Thuyền còn', (a) => a.boat], ['Boss tuần còn', (a) => a.weekBoss], ['LB Sát Thủ', (a) => (a.assassin ? a.assassin.split('/')[0] : null)],
   ['Chế độ', (a) => a.mode], ['Trạng thái', (a) => (a.enabled ? a.screenLabel : 'Đã tắt')],
   ['Vạn/giờ', (a) => (a.ratePerHour ? a.ratePerHour + '/giờ' : null)], ['Lên cấp', (a) => (a.levelsGained > 0 ? '+' + a.levelsGained : null)],
-  ['Tầng tháp', (a) => a.tower], ['Tầng/giờ', (a) => a.floorsPerHour], ['Ra khỏi tháp', (a) => a.towerFalls || null],
+  ['Tầng tháp', towerText], ['Lên 1 giờ qua', climbText], ['Ra khỏi tháp', (a) => a.towerFalls || null],
   ['Đồ phổ đang giữ', (a) => ((a.doPho || []).length ? `${a.doPho.length}: ${a.doPho.join(', ')}` : null)],
   ['Đồ phổ mới nhặt', (a) => (a.lastDoPho ? `${a.lastDoPho} (${time(a.lastDoPhoAt)})` : null)],
 ];

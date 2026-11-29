@@ -243,3 +243,29 @@ public class AlertCenterTests
         Assert.Equal(3, center.Items.Count);
     }
 }
+
+public class TowerTrackerTests
+{
+    private static readonly DateTime T0 = new(2026, 11, 29, 20, 0, 0);
+
+    [Fact]
+    public void Last_floor_stays_after_leaving_and_climb_counts_the_last_hour()
+    {
+        var t = new VLMulti.Core.GameData.TowerTracker();
+        t.Seed(500);
+        Assert.Equal(500, t.LastFloor);          // đã lưu từ lần chạy trước
+        Assert.Null(t.ClimbedLastHour(T0));      // chưa đo
+        t.Update(T0, 500);
+        t.Update(T0.AddMinutes(30), 520);
+        Assert.Equal(20, t.ClimbedLastHour(T0.AddMinutes(30))!.Value.Floors); // mới theo dõi 30 phút
+        t.Update(T0.AddMinutes(40), null);       // ra khỏi tháp
+        Assert.Equal(520, t.LastFloor);
+        t.Update(T0.AddMinutes(70), 521);
+        t.Update(T0.AddMinutes(90), 540);
+        // 1 giờ qua tính từ mốc 20:30 (tầng 520) → +20
+        Assert.Equal(20, t.ClimbedLastHour(T0.AddMinutes(90))!.Value.Floors);
+        // Đứng yên 2 giờ → +0, vẫn nhớ tầng
+        Assert.Equal(0, t.ClimbedLastHour(T0.AddMinutes(240))!.Value.Floors);
+        Assert.Equal(540, t.LastFloor);
+    }
+}

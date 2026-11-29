@@ -226,6 +226,8 @@ public sealed class AccountSlot
     public string? Sect { get; set; }
     // Loại vũ khí chiêu chính (eqt của game: 1 đao, 3 thương, 101 phi đao…; -2 không cần vũ khí) – Đồ phổ giữ đúng nhánh
     public int? MainEqt { get; set; }
+    // Tầng Thông Thiên Tháp gần nhất (bảng chi tiết vẫn hiện khi đang ở ngoài tháp / sau khi khởi động lại)
+    public int? LastTowerFloor { get; set; }
 
     // Có nằm trong nhóm nhận lệnh/đồng bộ hay không
     public bool Selected { get; set; }
