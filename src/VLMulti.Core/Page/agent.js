@@ -1269,6 +1269,47 @@
     return got;
   };
 
+  // 🎁 30/11: Rương Phúc Duyên (10 điểm / lần; 4% Đại Hồng Bao, 18% Lệnh Bài Dã Tẩu, 10% Rương Ngựa…) – đủ 100 lần (1 000
+  // điểm) thì "Mở ×100" bằng đúng hàm của game (openChestMany, chế độ im lặng trả về số món nhận). Chỉ acc phụ: điểm Phúc
+  // Duyên có ích khi ép đồ nên acc chính giữ điểm (arg.chest = false). Rồi mở hết Đại Hồng Bao (mọi acc).
+  const pdFlow = async (arg) => {
+    if (flowBusy) return { r: 'busy' };
+    if (inBossHk()) return { r: 'boss-hk' };
+    const res = { r: 'ok', fd: -1, chests: 0, got: '', dhb: 0, knb: 0 };
+    flowBusy = true;
+    try {
+      const RW = g('RW'), many = g('openChestMany'), cost = +g('FD_COST') || 10;
+      const fd = () => { try { return +RW().fd || 0; } catch (_) { return -1; } };
+      res.fd = fd();
+      if (arg.chest && typeof many === 'function' && res.fd >= cost * 100) {
+        const before = fd();
+        const o = await many(100, true);
+        if (o && o.n > 0) {
+          res.chests = o.n;
+          res.got = Object.entries(o.cnt || {}).map(([k, v]) => `${v} ${k}`).join(', ') + (o.mon ? `${o.cnt && Object.keys(o.cnt).length ? ', ' : ''}${o.mon} món đồ` : '');
+        } else res.r = 'chest-fail' + (o && o.why ? ': ' + o.why : '');
+        res.fd = fd();
+        if (res.chests === 0 && res.fd < before) res.chests = Math.round((before - res.fd) / cost);
+        await closeModalSure();
+      }
+      if (arg.big) {
+        await openBag();
+        const n = bigRedCount();
+        closeBag();
+        if (n > 0) {
+          const got = await openBigRed(Infinity);
+          if (got > 0) { res.dhb = n; res.knb = got; }
+        }
+      }
+    } catch (err) {
+      res.r = 'error: ' + err.message;
+    } finally {
+      try { await closeModalSure(); closeBag(); } catch (_) {}
+      flowBusy = false;
+    }
+    return res;
+  };
+
   // ---------- Đồ trong Hành trang: tìm theo ảnh (ô đồ không ghi tên) ----------
   // img/ep/hb.png Hồng Bao · tt.png Tiên Thảo Lộ · ttsp.png Tiên Thảo Lộ Đặc Biệt · qht.png Quế Hoa Tửu
   const bagItem = (img) => [...document.querySelectorAll('#t-inv .it')].find((b) => b.querySelector(`img[src$="/${img}.png"]`));
@@ -2072,7 +2113,8 @@
         }
         // 2. Gửi phần trên mức giữ lại về nhân vật chính
         const have = knbExact();
-        const amount = have != null ? Math.floor(have - (arg.keep ?? 1000)) : 0;
+        // 💱 Chuyển KNB từ bảng trên dashboard: đúng arg.amount (không quá số đang có)
+        const amount = have == null ? 0 : arg.amount > 0 ? Math.min(Math.floor(arg.amount), Math.floor(have)) : Math.floor(have - (arg.keep ?? 1000));
         // Đồ phổ (không khoá) cũng gửi về acc chính để bán (cần thẻ; một Đồ phổ đáng vài nghìn tới hơn trăm nghìn KNB nên
         // có Đồ phổ là mua thẻ). Đã có thẻ còn hạn (hoặc vừa mua) thì KNB gửi từ arg.minCard, không chờ đủ arg.min.
         const dps = arg.op === 'send' && arg.dp ? dpToSend() : [];
@@ -3391,6 +3433,8 @@
       lockInnateFlow().then((res) => post({ t: 'lockInnateResult', ...res }), (err) => post({ t: 'lockInnateResult', r: 'error: ' + err.message }));
     } else if (m.t === 'sellJunk') {
       sellJunkFlow().then((res) => post({ t: 'sellJunkResult', ...res }), (err) => post({ t: 'sellJunkResult', r: 'error: ' + err.message }));
+    } else if (m.t === 'pd') {
+      pdFlow(m.arg || {}).then((res) => post({ t: 'pdResult', ...res }), (err) => post({ t: 'pdResult', r: 'error: ' + err.message }));
     } else if (m.t === 'tbkToken') {
       tbkTokenUse().then((res) => post({ t: 'tbkTokenResult', ...res }), (err) => post({ t: 'tbkTokenResult', r: 'error: ' + err.message }));
     } else if (m.t === 'choSell') {

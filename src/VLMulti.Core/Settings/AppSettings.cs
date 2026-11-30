@@ -99,8 +99,12 @@ public sealed class AppSettings
     // giá rao thấp nhất 2%, sàn 70% giá rao trung bình; món chưa ai rao thì theo ChoPrices (tên món ghép → KNB, bạn đặt).
     public bool ChoSellOn { get; set; } = true;
     public Dictionary<string, long> ChoPrices { get; set; } = new();
-    public bool GsRedOn { get; set; }
-    public int GsRedKnbDay { get; set; } = 500;
+    // 30/11: Khăn Đỏ chỉ cho acc dưới cấp GsRedBelowLv (lên cấp nhanh); từ cấp đó chỉ Khăn Xanh
+    public bool GsRedOn { get; set; } = true;
+    public int GsRedKnbDay { get; set; } = 1000;
+    public int GsRedBelowLv { get; set; } = 120;
+    // 🎁 Acc phụ đủ 1 000 điểm Phúc Duyên → mở ×100 Rương Phúc Duyên; mọi acc mở hết Đại Hồng Bao (acc chính giữ điểm để ép đồ)
+    public bool PdOpenOn { get; set; } = true;
     public int GsGoldKeepVan { get; set; } = 1000;
     // Cống hiến vạn mỗi ngày tới GuildDailyAmount vạn (0 = tắt; 5.000 / 10.000 / 20.000 – game cho tối đa 20.000/ngày):
     // thiếu vạn thì mở Hồng Bao, hết Hồng Bao thì chừa lại GuildDonateReserve vạn

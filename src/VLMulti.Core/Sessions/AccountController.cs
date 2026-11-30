@@ -191,6 +191,7 @@ public sealed class AccountController
     public event Action<JsonElement>? HorseResult;
     public event Action<JsonElement>? ChoSellResult; // 🏪 acc chính: Đồ phổ đã bày / đang giữ
     public event Action<JsonElement>? ChoSeen; // 🏪 Chợ: Đồ phổ đang bày (chỉ thống kê giá)
+    public event Action<string, long, string>? KnbTransferred; // 💱 chuyển KNB từ dashboard xong: (gửi cho, số đã gửi, kết quả)
 
     // Gửi một bước 🐴 Mã Trường vào trang (bên gọi giữ khoá của acc như mọi lệnh khác)
     public void PostRaw(object message) => Post(message);
@@ -554,6 +555,9 @@ public sealed class AccountController
                     break;
                 case "gsResult":
                     OnGsResult(m, now);
+                    break;
+                case "pdResult":
+                    OnPdResult(m, now);
                     break;
                 case "tbkTokenResult":
                     OnTbkTokenResult(m, now);
@@ -1320,6 +1324,8 @@ public sealed class AccountController
         SuperviseHorseStore(now);
         SuperviseHoan(now, boss: false);
         SuperviseGs(now);
+        SupervisePd(now);
+        SuperviseKnbCollectSoon(now);
         SuperviseTbkToken(now);
         SuperviseSellJunk(now);
         SuperviseKnbTransfer(now);
@@ -2291,6 +2297,23 @@ public sealed class AccountController
         int Int(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (int)v.GetDouble() : 0;
         var r = Str(m, "r");
         Log.Write($"[{Account.Id}] knb send: {r} opened={Int("opened")} gained={Int("gained")} sent={Int("sent")} mails={Int("mails")} knb={Int("knb")} card={Str(m, "card")} dp=[{Str(m, "dpSent")}]{(Str(m, "dpErr").Length > 0 ? " dpErr=" + Str(m, "dpErr") : "")}");
+        var transferTo = _knbTransferTo;
+        if (transferTo.Length > 0 && r is "busy" or "boss-hk" && ++_knbTransferTries < 10)
+        {
+            _knbTransferRetryAt = now + TimeSpan.FromSeconds(30);
+            return;
+        }
+        _knbTransferTo = "";
+        _knbTransferTries = 0;
+        if (transferTo.Length > 0)
+        {
+            var sent = Int("sent");
+            if (Str(m, "card") == "bought") Note(now, "🤝 Mua Thẻ Giao Dịch (−200 KNB khóa, 24 giờ) để chuyển KNB", StatusLevel.Ok);
+            if (sent > 0) Note(now, $"💱 Chuyển {sent:N0} KNB cho {transferTo} (còn {Int("knb"):N0})", StatusLevel.Ok);
+            else Note(now, $"💱 Chuyển KNB cho {transferTo} không được ({r}{(Str(m, "card") is { Length: > 0 } c && r == "no-card" ? ": " + c : "")})", StatusLevel.Warn);
+            KnbTransferred?.Invoke(transferTo, sent, r);
+            return;
+        }
         if (r is "busy" or "boss-hk") return;
         var cfg = SettingsProvider?.Invoke();
         var card = Str(m, "card");
@@ -2315,6 +2338,7 @@ public sealed class AccountController
             Log.Write($"[{Account.Id}] {text}");
         }
         if (Account.CharName == cfg?.KnbMainName) return;
+        if (_knbCollectingTransfer) { _knbCollectingTransfer = false; return; } // nhận KNB được chuyển tới, không phải lượt gửi hằng ngày
         if (r == "ok") { _knbSendDay = VnDate(now); return; }
         Raise("knb-send", $"Gửi KNB cho {cfg?.KnbMainName} không được ({r})");
         _knbSendDay = VnDate(now);
@@ -2716,6 +2740,93 @@ public sealed class AccountController
         Post(new { t = "hoanUse", arg = new { n } });
     }
 
+    // ---------- 🎁 Rương Phúc Duyên + Đại Hồng Bao (agent.js pdFlow) ----------
+    // Mỗi 30 phút: acc phụ đủ 1 000 điểm Phúc Duyên thì mở ×100 rương; mọi acc mở hết Đại Hồng Bao. Acc chính (KnbMainName)
+    // KHÔNG mở rương: điểm Phúc Duyên có ích khi ép đồ (30/11, bạn dặn).
+    private DateTime _pdAt;
+    private bool _pdPending;
+
+    private void SupervisePd(DateTime now)
+    {
+        var cfg = SettingsProvider?.Invoke();
+        if (cfg is null || !cfg.PdOpenOn || Screen != "game" || Away || Maintenance || GameDown || EventRunning(now)
+            || now - _screenSince < TimeSpan.FromSeconds(150) || BossHkSchedule(now)) return;
+        if (_pdPending && now - _pdAt < TimeSpan.FromMinutes(3)) return;
+        _pdPending = false;
+        if (now - _pdAt < TimeSpan.FromMinutes(30)) return;
+        _pdAt = now;
+        _pdPending = true;
+        Post(new { t = "pd", arg = new { chest = !IsKnbMain(cfg), big = true } });
+    }
+
+    private void OnPdResult(JsonElement m, DateTime now)
+    {
+        _pdPending = false;
+        long Num(string name) => m.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (long)v.GetDouble() : 0;
+        var r = Str(m, "r");
+        Log.Write($"[{Account.Id}] pd: {r} fd={Num("fd")} chests={Num("chests")} dhb={Num("dhb")} knb={Num("knb")} got=[{Str(m, "got")}]");
+        if (r is "busy" or "boss-hk") { _pdAt = now - TimeSpan.FromMinutes(25); return; }
+        if (Num("chests") > 0)
+        {
+            var text = $"🎁 Mở {Num("chests")} Rương Phúc Duyên (còn {Num("fd"):N0} điểm): {Str(m, "got")}";
+            Note(now, text, StatusLevel.Ok);
+            GameLogSink?.Invoke(Account.Id, new[] { new GameLog.Entry(now, "pd", "", Account.CharName ?? "", text) });
+        }
+        if (Num("dhb") > 0) Note(now, $"🧧 Mở {Num("dhb")} Đại Hồng Bao (+{Num("knb"):N0} KNB)", StatusLevel.Ok);
+    }
+
+    // ---------- 💱 Chuyển KNB giữa 2 acc (bảng trên dashboard) ----------
+    // Acc gửi: thư kèm KNB đúng số đã nhập (tự mua Thẻ Giao Dịch nếu chưa có – thường chỉ acc chính gửi cho acc phụ).
+    // Acc nhận: SessionManager gọi CollectKnbSoon → nhận thư sau ~20 giây.
+    private string _knbTransferTo = "";
+    private long _knbTransferAmount;
+    private int _knbTransferTries;
+    private DateTime? _knbTransferRetryAt, _knbCollectSoonAt;
+    private bool _knbCollectingTransfer;
+
+    public string TransferKnb(string to, long amount, DateTime now)
+    {
+        var cfg = SettingsProvider?.Invoke();
+        if (cfg is null) return "no-settings";
+        if (Screen != "game" || Away || string.IsNullOrWhiteSpace(Account.CharName)) return "not-in-game";
+        if (Maintenance || GameDown) return "game-down";
+        var own = cfg.Accounts.Select(a => a.CharName ?? "").Where(n => n.Length > 0).Distinct().ToArray();
+        if (!own.Contains(to) || to == Account.CharName) return "bad-target";
+        if (amount < 1) return "bad-amount";
+        if (_knbSendPending && now - _knbSendTry < TimeSpan.FromMinutes(4)) return "busy";
+        _knbTransferTo = to;
+        _knbTransferAmount = amount;
+        _knbSendTry = now;
+        _knbSendPending = true;
+        Post(new { t = "knbSend", arg = new { op = "send", to, amount, keep = 0, openBig = false, allowed = own, min = 1, minCard = 1, dp = false } });
+        return "send";
+    }
+
+    public void CollectKnbSoon(DateTime now) => _knbCollectSoonAt = now + TimeSpan.FromSeconds(20);
+
+    private void SuperviseKnbCollectSoon(DateTime now)
+    {
+        // Lần chuyển trước gặp trang đang bận (việc khác / Boss Hoàng Kim): thử lại, tối đa 10 lần
+        if (_knbTransferRetryAt is { } rt && now >= rt)
+        {
+            _knbTransferRetryAt = null;
+            var (to, amount) = (_knbTransferTo, _knbTransferAmount);
+            _knbTransferTo = "";
+            if (TransferKnb(to, amount, now) is not "send" and var why) KnbTransferred?.Invoke(to, 0, why);
+            return;
+        }
+        if (_knbCollectSoonAt is not { } at || now < at) return;
+        var cfg = SettingsProvider?.Invoke();
+        if (cfg is null || Screen != "game" || Away) return;
+        if (_knbSendPending && now - _knbSendTry < TimeSpan.FromMinutes(4)) return; // đang bận gửi / nhận khác
+        _knbCollectSoonAt = null;
+        var own = cfg.Accounts.Select(a => a.CharName ?? "").Where(n => n.Length > 0).Distinct().ToArray();
+        _knbSendTry = now;
+        _knbSendPending = true;
+        _knbCollectingTransfer = true;
+        Post(new { t = "knbSend", arg = new { op = "collect", from = own } });
+    }
+
     // ---------- 🎄 Giáng Sinh (23/11 – 26/12/2026): mỗi 30 phút ghép / tặng Người Tuyết, nhận quà (agent.js gsFlow) ----------
     private DateTime _gsAt;
     private bool _gsPending;
@@ -2732,7 +2843,10 @@ public sealed class AccountController
         if (now - _gsAt < TimeSpan.FromMinutes(30)) return;
         _gsAt = now;
         _gsPending = true;
-        Post(new { t = "gs", arg = new { redKnb = cfg.GsRedOn ? cfg.GsRedKnbDay : 0, goldKeep = (long)cfg.GsGoldKeepVan * 10000 } });
+        // 30/11, bạn dặn: acc dưới cấp GsRedBelowLv (120) dùng KNB làm Người Tuyết Khăn Đỏ (20 triệu KN) để lên cấp sớm; từ
+        // cấp đó trở lên không mua Khăn Choàng Đỏ nữa, chỉ Khăn Xanh (bằng lượng) để tiết kiệm KNB
+        bool red = cfg.GsRedOn && Stats.Level is { } lv && lv < cfg.GsRedBelowLv;
+        Post(new { t = "gs", arg = new { redKnb = red ? cfg.GsRedKnbDay : 0, goldKeep = (long)cfg.GsGoldKeepVan * 10000 } });
     }
 
     private void OnGsResult(JsonElement m, DateTime now)

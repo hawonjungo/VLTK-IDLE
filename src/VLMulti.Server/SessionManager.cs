@@ -97,6 +97,7 @@ public sealed class SessionManager : IAsyncDisposable
         c.HorseResult += m => _horses.OnResult(acc.Id, m);
         c.ChoSeen += OnChoSeen;
         c.ChoSellResult += OnChoSellResult;
+        c.KnbTransferred += (to, sent, r) => OnKnbTransferred(acc.Id, to, sent, r);
 
         lock (_gate) _sessions[acc.Id] = session;
         try
@@ -302,7 +303,7 @@ public sealed class SessionManager : IAsyncDisposable
                     auctionMaxKnb = _settings.AuctionMaxKnb,
                     rebornOn = _settings.RebornOn,
                     hoanOn = _settings.HoanOn, hoanTower = _settings.HoanTower, hoanBoss = _settings.HoanBoss, hoanKeepPoints = _settings.HoanKeepPoints,
-                    gsOn = _settings.GsOn, gsRedOn = _settings.GsRedOn, gsRedKnbDay = _settings.GsRedKnbDay, gsGoldKeepVan = _settings.GsGoldKeepVan,
+                    gsOn = _settings.GsOn, gsRedOn = _settings.GsRedOn, gsRedKnbDay = _settings.GsRedKnbDay, gsRedBelowLv = _settings.GsRedBelowLv, pdOpenOn = _settings.PdOpenOn, gsGoldKeepVan = _settings.GsGoldKeepVan,
                     guildKnbAmount = _settings.GuildKnbAmount,
                     knbSendOn = _settings.KnbSendOn,
                     knbOpenBig = _settings.KnbOpenBig,
@@ -738,6 +739,8 @@ public sealed class SessionManager : IAsyncDisposable
             if (u.GsOn is { } gso) _settings.GsOn = gso;
             if (u.GsRedOn is { } gsr) _settings.GsRedOn = gsr;
             if (u.GsRedKnbDay is { } gsk) _settings.GsRedKnbDay = Math.Clamp(gsk, 0, 100000);
+            if (u.GsRedBelowLv is { } gsl) _settings.GsRedBelowLv = Math.Clamp(gsl, 0, 200);
+            if (u.PdOpenOn is { } pdo) _settings.PdOpenOn = pdo;
             if (u.GsGoldKeepVan is { } gsg) _settings.GsGoldKeepVan = Math.Clamp(gsg, 0, 1000000);
             if (u.GuildKnbAmount is { } gka) _settings.GuildKnbAmount = gka;
             if (u.KnbMainName is { } km) _settings.KnbMainName = km;
@@ -1109,6 +1112,56 @@ public sealed class SessionManager : IAsyncDisposable
         _choSellAt = DateTime.MinValue;
     }
 
+    // 💱 Chuyển KNB giữa 2 acc (bảng trên dashboard): acc gửi gửi thư kèm đúng số KNB, acc nhận nhận thư ngay sau đó.
+    // Lịch sử giữ 30 lần gần nhất (trong bộ nhớ).
+    public sealed record KnbTransferRow(DateTime At, string From, string FromName, string To, long Amount, string Status, long Sent);
+    private readonly List<KnbTransferRow> _knbTransfers = new();
+
+    public IReadOnlyList<KnbTransferRow> KnbTransfers() { lock (_gate) return _knbTransfers.ToList(); }
+
+    public string? KnbTransfer(string fromId, string to, long amount)
+    {
+        var sessions = Sessions;
+        var from = sessions.FirstOrDefault(s => s.Account.Id == fromId);
+        if (from is null) return "Không thấy acc gửi";
+        to = (to ?? "").Trim();
+        if (!sessions.Any(s => s.Account.CharName == to)) return "Acc nhận không phải acc của bạn trên server này";
+        if (amount < 1) return "Số KNB phải lớn hơn 0";
+        var now = DateTime.Now;
+        string r = "";
+        string fromName = "";
+        from.Locked(c => { r = c.TransferKnb(to, amount, now); fromName = c.Account.CharName ?? ""; });
+        if (r != "send")
+            return r switch
+            {
+                "not-in-game" => $"{fromName} không ở trong game",
+                "game-down" => "Máy chủ game đang ngừng",
+                "bad-target" => "Acc nhận không hợp lệ",
+                "busy" => $"{fromName} đang gửi / nhận thư khác, thử lại sau ít phút",
+                _ => r,
+            };
+        lock (_gate)
+        {
+            _knbTransfers.Insert(0, new KnbTransferRow(now, fromId, fromName, to, amount, "đang gửi", 0));
+            if (_knbTransfers.Count > 30) _knbTransfers.RemoveAt(_knbTransfers.Count - 1);
+        }
+        Log.Write($"knb transfer: {fromId} → {to}: {amount}");
+        return null;
+    }
+
+    private void OnKnbTransferred(string fromId, string to, long sent, string r)
+    {
+        lock (_gate)
+        {
+            var i = _knbTransfers.FindIndex(x => x.From == fromId && x.To == to && x.Status == "đang gửi");
+            if (i >= 0) _knbTransfers[i] = _knbTransfers[i] with { Status = sent > 0 ? "đã gửi" : $"lỗi: {r}", Sent = sent };
+        }
+        Log.Write($"knb transfer: {fromId} → {to}: {r} sent={sent}");
+        if (sent <= 0) return;
+        var now = DateTime.Now;
+        foreach (var s in Sessions) if (s.Account.CharName == to) s.Locked(c => c.CollectKnbSoon(now));
+    }
+
     // 💰 Nút Gửi KNB: mọi acc khác gửi ngay phần KNB trên mức giữ lại về acc chính; acc chính nhận thư sau 3 phút
     public (string? Error, int Senders, string Main) KnbSendNow()
     {
@@ -1205,4 +1258,5 @@ public sealed record SettingsUpdate(
     int? KiteFleeHp = null, int? KiteCrowd = null, int? KitePauseMs = null, bool? GuildKnbOn = null, int? GuildKnbAmount = null, bool? JewelSwapOn = null,
     bool? GuildLandOn = null, bool? AuctionOn = null, int? AuctionMaxKnb = null, bool? RebornOn = null,
     bool? HoanOn = null, bool? HoanTower = null, bool? HoanBoss = null, int? HoanKeepPoints = null,
-    bool? GsOn = null, bool? GsRedOn = null, int? GsRedKnbDay = null, int? GsGoldKeepVan = null);
+    bool? GsOn = null, bool? GsRedOn = null, int? GsRedKnbDay = null, int? GsGoldKeepVan = null,
+    int? GsRedBelowLv = null, bool? PdOpenOn = null);

@@ -555,6 +555,62 @@ $('#knbSendBtn').addEventListener('click', async () => {
   } catch (e) { toast(e.message); }
 });
 
+// ---------- 💱 Chuyển KNB giữa 2 acc ----------
+// Acc gửi gửi thư kèm đúng số KNB (tự mua Thẻ Giao Dịch 200 KNB khóa nếu chưa có), acc nhận tự nhận thư ngay sau đó.
+// Chỉ KNB thường (KNB khóa game không cho gửi), chỉ giữa các acc của bạn trên server này.
+let knbTfOpen = false, knbTfTimer = 0;
+const knbTfTitle = '💱 Chuyển KNB';
+async function openKnbTransfer() {
+  knbTfOpen = true;
+  const accs = (state?.accounts || []).filter((a) => a.name);
+  const opt = (a) => h('option', { value: a.id, text: `${a.name} · ${kn(a.knb ?? 0)} KNB` });
+  const from = h('select', {}, accs.map(opt));
+  const to = h('select', {}, accs.map((a) => h('option', { value: a.name, text: a.name })));
+  const main = accs.find((a) => a.name === state?.settings?.knbMainName);
+  if (main) from.value = main.id;
+  const firstOther = accs.find((a) => a.id !== from.value);
+  if (firstOther) to.value = firstOther.name;
+  const amount = h('input', { type: 'number', min: '1', step: '1', placeholder: 'Số KNB' });
+  const fromAcc = () => (state?.accounts || []).find((a) => a.id === from.value);
+  const info = h('p', { class: 'dim' });
+  const showInfo = () => { const a = fromAcc(); info.textContent = a ? `${a.name}: ${kn(a.knb ?? 0)} KNB · 🔒 ${kn(a.knbLocked ?? 0)} khóa (không gửi được)` : ''; };
+  from.addEventListener('change', showInfo); showInfo();
+  const all = h('button', { class: 'pill-btn', text: 'Tất cả', onclick: () => { const a = fromAcc(); amount.value = String(Math.floor(a?.knb ?? 0)); } });
+  const send = h('button', { class: 'btn primary', text: 'Gửi', onclick: async () => {
+    const a = fromAcc(), n = Math.floor(+amount.value || 0);
+    if (!a) return toast('Chọn acc gửi');
+    if (a.name === to.value) return toast('Acc gửi và acc nhận phải khác nhau');
+    if (n < 1) return toast('Nhập số KNB');
+    if (a.knb != null && n > a.knb) return toast(`${a.name} chỉ có ${kn(a.knb)} KNB`);
+    if (!confirm(`Gửi ${kn(n)} KNB từ ${a.name} → ${to.value}?`)) return;
+    try { await api('knb/transfer', { from: a.id, to: to.value, amount: n }); toast(`💱 ${a.name} đang gửi ${kn(n)} KNB cho ${to.value}`); amount.value = ''; }
+    catch (e) { toast(e.message); }
+    renderKnbHistory();
+  } });
+  const hist = h('div', { id: 'knbTfHist', class: 'gamelog' });
+  openModal(knbTfTitle, [
+    h('div', { class: 'form-grid' }, [h('label', { text: 'Từ acc' }), from, h('label', { text: 'Gửi cho' }), to, h('label', { text: 'Số KNB' }), h('span', {}, [amount, ' ', all])]),
+    info,
+    h('p', { class: 'dim', text: 'Acc gửi tự mua Thẻ Giao Dịch (200 KNB khóa, 24 giờ) nếu chưa có. Acc đang bận việc khác thì tự gửi khi xong. Acc nhận tự nhận thư ngay sau đó.' }),
+    send,
+    h('h4', { text: 'Lần chuyển gần đây' }),
+    hist,
+  ]);
+  renderKnbHistory();
+}
+async function renderKnbHistory() {
+  clearTimeout(knbTfTimer);
+  const box = $('#knbTfHist');
+  if (!knbTfOpen || !box || $('#modal').classList.contains('hidden') || $('#modalTitle').textContent !== knbTfTitle) { knbTfOpen = false; return; }
+  let rows = [];
+  try { rows = await api('knb/transfers'); } catch (e) { if (e.message !== 'unauthorized') box.replaceChildren(h('p', { class: 'warn', text: '⚠ ' + e.message })); return; }
+  const t = (x) => new Date(new Date(x.at).getTime() + 7 * 3600e3).toISOString().slice(11, 16);
+  box.replaceChildren(...(rows.length ? rows.map((x) => h('div', { text: `${t(x)} · ${x.fromName} → ${x.to}: ${kn(x.amount)} KNB · ${x.status}${x.sent && x.sent !== x.amount ? ` (${kn(x.sent)})` : ''}` }))
+    : [h('p', { class: 'dim', text: 'Chưa có.' })]));
+  if (rows.some((x) => x.status === 'đang gửi')) knbTfTimer = setTimeout(renderKnbHistory, 5000);
+}
+$('#knbTfBtn').addEventListener('click', openKnbTransfer);
+
 // ---------- 📜 Nhật ký game ----------
 // Mỗi dòng game ghi về chính nhân vật (kèm tầng / bản đồ), lọc theo nhân vật, loại, ngày; "💎 Đồ hiếm" gộp các nhân vật của bạn
 const GAMELOG_KINDS = [['', 'Mọi loại'], ['rare', '💎 Đồ hiếm'], ['boss', '👑 Boss'], ['assassin', '🗡 Sát Thủ'],
@@ -887,8 +943,10 @@ function renderSettings() {
   const jewelOn = box(!!s.jewelSwapOn);
   const landOn = box(s.guildLandOn !== false);
   const rebornOn = box(!!s.rebornOn);
-  const gsOn = box(s.gsOn !== false), gsRed = box(!!s.gsRedOn);
-  const gsRedKnb = pick([100, 300, 500, 1000, 2000, 5000], s.gsRedKnbDay ?? 500, (n) => `${n0(n)} KNB`);
+  const gsOn = box(s.gsOn !== false), gsRed = box(s.gsRedOn !== false);
+  const gsRedKnb = pick([100, 300, 500, 1000, 2000, 5000], s.gsRedKnbDay ?? 1000, (n) => `${n0(n)} KNB`);
+  const gsRedLv = pick([90, 100, 110, 120, 130, 150], s.gsRedBelowLv ?? 120, (n) => `dưới cấp ${n}`);
+  const pdOn = box(s.pdOpenOn !== false);
   const gsGold = pick([0, 500, 1000, 3000, 5000], s.gsGoldKeepVan ?? 1000, vanLabel);
   const hoanOn = box(!!s.hoanOn), hoanTower = box(s.hoanTower !== false), hoanBoss = box(s.hoanBoss !== false);
   const hoanKeep = pick([0, 1000, 2000, 5000, 10000], s.hoanKeepPoints ?? 2000, (n) => `${n0(n)} điểm`);
@@ -1001,9 +1059,12 @@ function renderSettings() {
         check(gsOn, '🎄 Ghép và tặng Người Tuyết', 'Mỗi 30 phút: nhận quà mốc điểm / Hộp quà Ông Già Noel / quà bảng; tặng Khăn Xanh tới giới hạn ngày (40 điểm), chỉ ghép thêm Khăn Xanh khi kho không đủ tặng hôm nay (mua khăn bằng lượng). Giữ Hoa Tuyết cho bạn tự ép Khăn Đỏ: Người Tuyết thường chỉ ghép khi kho dưới 50 con. Người Tuyết thường tặng hết trong 2 ngày cuối.'),
         sub(gsOn, [
           grid(['Luôn chừa lại', gsGold]),
-          check(gsRed, '🧣 Khăn Đỏ (100 KNB / cái, trừ KNB khóa trước)', '5 điểm + 20 triệu kinh nghiệm mỗi Người Tuyết Khăn Đỏ, 30% có thêm quà. Ưu tiên trước Khăn Xanh.'),
-          sub(gsRed, [grid(['Tối đa mỗi ngày mỗi acc', gsRedKnb])]),
+          check(gsRed, '🧣 Khăn Đỏ cho acc cấp thấp (100 KNB / cái, trừ KNB khóa trước)', '5 điểm + 20 triệu kinh nghiệm mỗi Người Tuyết Khăn Đỏ, 30% có thêm quà – để lên cấp sớm. Ưu tiên trước Khăn Xanh. Acc từ mốc cấp trở lên không mua Khăn Đỏ nữa, chỉ Khăn Xanh.'),
+          sub(gsRed, [grid(['Chỉ acc', gsRedLv], ['Tối đa mỗi ngày mỗi acc', gsRedKnb])]),
         ]),
+      ]),
+      section('🎁 Phúc Duyên', [
+        check(pdOn, '🎁 Mở Rương Phúc Duyên ×100 và Đại Hồng Bao', 'Acc phụ: đủ 1 000 điểm Phúc Duyên thì mở 100 rương (4% Đại Hồng Bao, 18% Lệnh Bài Dã Tẩu, 10% Rương Ngựa…). Acc chính giữ điểm Phúc Duyên để ép đồ. Mọi acc: có Đại Hồng Bao là mở.'),
       ]),
       section('Hành trang', [
         check(sellJunk, '💰 Sắp đầy thì "Bán thừa"', 'Món không khớp ⚙ Nhặt đồ, không khoá.'),
@@ -1012,7 +1073,7 @@ function renderSettings() {
       ]),
       save('Lưu', () => ({ dailyKnb: dailyKnb.checked, buffTtl: buffTtl.checked, buffTtlSpecial: buffTtlSp.checked, buffQht: buffQht.checked,
         autoSellJunk: sellJunk.checked, autoSellFreeSlots: +sellFree.value, jewelSwapOn: jewelOn.checked, rebornOn: rebornOn.checked,
-        gsOn: gsOn.checked, gsRedOn: gsRed.checked, gsRedKnbDay: +gsRedKnb.value, gsGoldKeepVan: +gsGold.value }), 'Đã lưu việc mỗi ngày'),
+        gsOn: gsOn.checked, gsRedOn: gsRed.checked, gsRedKnbDay: +gsRedKnb.value, gsRedBelowLv: +gsRedLv.value, pdOpenOn: pdOn.checked, gsGoldKeepVan: +gsGold.value }), 'Đã lưu việc mỗi ngày'),
     ]],
     ['bang', '🏯 Bang hội', () => [
       section('Cửa hàng bang', [

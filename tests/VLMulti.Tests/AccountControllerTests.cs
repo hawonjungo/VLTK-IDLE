@@ -1279,6 +1279,31 @@ public class AccountControllerTests
     }
 
     [Fact]
+    public void Christmas_red_scarf_only_below_the_level_threshold()
+    {
+        var (ctl, page, _) = Make();
+        Run(ctl, T0, 150, Status("game", mode: "farm", lv: "120"));
+        var arg = page.Sent.Last(m => m.GetProperty("t").GetString() == "gs").GetProperty("arg");
+        Assert.Equal(0, arg.GetProperty("redKnb").GetInt32()); // từ cấp 120: chỉ Khăn Xanh
+    }
+
+    [Fact]
+    public void Phuc_duyen_chests_only_on_side_accounts_but_big_red_packets_everywhere()
+    {
+        // Acc chính (nhận KNB) giữ điểm Phúc Duyên để ép đồ: chỉ mở Đại Hồng Bao
+        var (ctl, page, cfg) = Make();
+        cfg.KnbMainName = "Chinh";
+        Run(ctl, T0.AddHours(2), 200, Status("game", mode: "farm").Replace("\"name\":\"\"", "\"name\":\"Chinh\""));
+        var pd = page.Sent.Last(m => m.GetProperty("t").GetString() == "pd").GetProperty("arg");
+        Assert.True(pd.GetProperty("big").GetBoolean());
+        Assert.False(pd.GetProperty("chest").GetBoolean());
+        // Acc phụ: mở rương
+        var (ctl2, page2, _) = Make();
+        Run(ctl2, T0.AddHours(2), 200, Status("game", mode: "farm"));
+        Assert.True(page2.Sent.Last(m => m.GetProperty("t").GetString() == "pd").GetProperty("arg").GetProperty("chest").GetBoolean());
+    }
+
+    [Fact]
     public void Christmas_event_runs_every_30_minutes_and_reports_what_it_did()
     {
         var (ctl, page, cfg) = Make();
@@ -1286,7 +1311,7 @@ public class AccountControllerTests
         var t = Run(ctl, T0, 150, Status("game", mode: "farm"));
         Assert.Equal(1, Calls()); // mặc định bật, 2 phút sau khi vào game
         var arg = page.Sent.Last(m => m.GetProperty("t").GetString() == "gs").GetProperty("arg");
-        Assert.Equal(0, arg.GetProperty("redKnb").GetInt32()); // Khăn Đỏ mặc định tắt
+        Assert.Equal(1000, arg.GetProperty("redKnb").GetInt32()); // 30/11: acc cấp 50 (< 120) làm Khăn Đỏ, tối đa 1 000 KNB / ngày
         ctl.OnPageMessage("""{"t":"gsResult","r":"ok","nt":3,"gg":2,"bo":2,"giveBo":2,"moc":[20],"pt":22,"q":""}""", t);
         Assert.Contains(ctl.Activity.Items, e => e.Text.Contains("ghép 3 Người Tuyết") && e.Text.Contains("tặng 2 Khăn Xanh") && e.Text.Contains("mốc 20"));
         t = Run(ctl, t, 25 * 60, Status("game", mode: "farm"));

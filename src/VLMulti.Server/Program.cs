@@ -203,6 +203,10 @@ app.MapPost("/api/knb/send-now", () =>
     var (error, senders, main) = manager.KnbSendNow();
     return error is not null ? Results.Json(new { error }, statusCode: 400) : Results.Json(new { senders, main });
 });
+// 💱 Chuyển KNB giữa 2 acc
+app.MapGet("/api/knb/transfers", () => Results.Json(manager.KnbTransfers()));
+app.MapPost("/api/knb/transfer", (KnbTransferRequest req) =>
+    manager.KnbTransfer(req.From, req.To, req.Amount) is { } error ? Results.Json(new { error }, statusCode: 400) : Results.Ok());
 app.MapPost("/api/alerts/clear",() => { manager.ClearAlerts(); return Results.Ok(); });
 app.MapPost("/api/settings", (SettingsUpdate req) => { manager.UpdateSettings(req); return Results.Ok(); });
 
@@ -220,3 +224,5 @@ record ChoPriceRequest(string Name, long Price);
 record ModeRequest(string Code);
 record CredentialRequest(string User, string Password);
 record CredentialImport(string id, string user, string pass);
+
+record KnbTransferRequest(string From, string To, long Amount);
