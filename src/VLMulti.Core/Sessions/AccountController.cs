@@ -2478,6 +2478,9 @@ public sealed class AccountController
         var cfg = SettingsProvider?.Invoke();
         if (cfg is null || Screen != "game" || Away) return;
         var on = JewelSwapOn(cfg);
+        // 30/11, bạn dặn: tắt 💍 là KHÔNG tự đụng tới đồ đang mặc nữa (cả lửa trại bang lẫn lấp ô trống) – trước đây vẫn đổi
+        // qua lại mỗi vài phút, mặc nhầm món làm chậm tiến độ
+        if (!on) { _jewelWant = ""; _landJewel = false; return; }
         var landWant = LandJewelWanted();
         if (landWant == "exp") _landJewel = true;
         else if (landWant.Length == 0 && _landJewel && (on || JewelMode != "exp")) _landJewel = false;

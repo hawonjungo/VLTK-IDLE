@@ -1066,12 +1066,15 @@ public class AccountControllerTests
         ctl.Account.JewelSwap = false;
         t = Run(ctl, t, 60, Tower(901));
         Assert.Equal(2, Modes().Count);
-        // Nhưng ô trang sức trống (trong túi có món đeo được) → vẫn đeo vào, không đổi món khác
+        // 30/11: tắt là không đụng tới đồ nữa, kể cả ô trang sức trống
         var empty = JsonSerializer.Serialize(new { t = "status", screen = "game", lv = "139", gold = "1 vạn", knb = "1 🔒1", mode = "tower", modeText = "tower",
             zone = "Thông Thiên Tháp · tầng 901", dt = "200/200", pb = "0/4", ldtHave = "0", ldtUsed = "160/160", ldtBuy = "100/100", st = "0/60", jewelEmpty = 1 });
         Run(ctl, t, 10, empty);
-        Assert.Equal(3, Modes().Count);
-        Assert.Equal("fill", Modes().Last());
+        Assert.Equal(2, Modes().Count);
+        // Bật lại: chạy lại như trước
+        ctl.Account.JewelSwap = true;
+        Run(ctl, t.AddSeconds(10), 90, empty);
+        Assert.True(Modes().Count > 2);
     }
 
     [Fact]
@@ -1126,7 +1129,8 @@ public class AccountControllerTests
         List<string> Modes() => page.Sent.Where(m => m.GetProperty("t").GetString() == "jewel").Select(m => m.GetProperty("arg").GetProperty("mode").GetString()!).ToList();
         string St(string ld) => JsonSerializer.Serialize(new { t = "status", screen = "game", lv = "180", gold = "1 vạn", knb = "1 🔒1", mode = "farm", modeText = "farm",
             zone = "Hoa Sơn", dt = "200/200", pb = "0/4", ldtHave = "0", ldtUsed = "160/160", ldtBuy = "100/100", st = "0/60", ld });
-        // 💍 tắt: trong lãnh địa đang có Cơ Giáp → trang sức sức mạnh để đánh
+        cfg.JewelSwapOn = true; // 30/11: đổi trang sức ở lãnh địa bang chỉ khi bật 💍
+        // trong lãnh địa đang có Cơ Giáp → trang sức sức mạnh để đánh
         var t = Run(ctl, T0, 60, St("1|60|1|0|100000000|3|5|0|1"));
         Assert.Equal(new[] { "power" }, Modes());
         ctl.OnPageMessage("""{"t":"jewelResult","r":"ok","mode":"power","changed":"","exp":100}""", t);
@@ -1136,9 +1140,9 @@ public class AccountControllerTests
         Assert.Equal(new[] { "power", "exp" }, Modes());
         Assert.StartsWith("🏯 Lãnh địa bang · 🔥 Lửa trại", ctl.StatusText);
         ctl.OnPageMessage("""{"t":"jewelResult","r":"ok","mode":"exp","changed":"Hồng ảnh Mục Túc","exp":182}""", t);
-        // Rời lãnh địa (acc tắt 💍) → đeo lại trang sức sức mạnh
+        // Rời lãnh địa về Luyện Công (💍 bật) → giữ Hồng Ảnh, không đổi thêm
         t = Run(ctl, t, 10, St("0|-1|1|100000000|100000000|5|5|0|1"));
-        Assert.Equal("power", Modes().Last());
+        Assert.Equal("exp", Modes().Last());
     }
 
     [Fact]
