@@ -1919,10 +1919,19 @@
     try {
       const { setOf, fac, pv } = dpSetSect();
       const low = String(made || '').toLowerCase();
-      if (Object.keys(pv).some((k) => k.toLowerCase() === low)) return 'nâng được Thiên Tứ';
+      const all = (chars || []).map((c) => (typeof c === 'string' ? { sect: c, eqt: null } : c)).filter(Boolean);
+      // 30/11 (bạn chọn a): bảng nâng Thiên Tứ có 140 món → chỉ giữ món Thiên Tứ của phái một acc bạn đang chơi (món
+      // không ghi phái thì vẫn giữ); món Thiên Tứ phái khác xét tiếp như đồ thường (thường là bán)
+      const tk = Object.keys(pv).find((k) => k.toLowerCase() === low);
+      if (tk) {
+        const r = (pv[tk].req || []).find((q) => q[0] === 39);
+        const facN = Object.fromEntries(Object.values(g('FAC') || {}).map((f) => [f.id, f.n]));
+        const ts = r ? facN[r[1]] : '';
+        if (!ts || all.some((c) => c.sect === ts)) return ts ? `nâng được Thiên Tứ (${ts})` : 'nâng được Thiên Tứ';
+      }
       const st = setOf.get(low), sect = st != null ? fac[st] : '';
       if (!sect) return '';
-      const list = (chars || []).map((c) => (typeof c === 'string' ? { sect: c, eqt: null } : c)).filter((c) => c && c.sect === sect);
+      const list = all.filter((c) => c.sect === sect);
       if (!list.length) return '';
       // 24/11: mỗi phái nhiều nhánh – chỉ giữ bộ đúng nhánh (vũ khí của bộ cùng loại với chiêu chính của acc) hoặc món
       // (không phải vũ khí) có dòng "Tăng Kỹ năng hệ <ngũ hành của phái>" (cộng cấp mọi kỹ năng hệ đó, nhánh nào cũng có ích)
@@ -2958,9 +2967,12 @@
             done.sk[SK[id].n] = (done.sk[SK[id].n] || 0) + 1;
           }
         };
-        const oldIds = Object.keys(b.sk).map(Number).filter((id) => SK[id] && old(id) > 0);
+        // 30/11: võ công cấp 90 không cộng bằng điểm nữa (game: luyện bằng cách đánh, canLearn luôn false) → bỏ khỏi danh
+        // sách cộng điểm; chiêu chính cấp 90 thì "học được" = nhân vật đủ cấp 80 (trước đây kẹt mãi ở phần A).
+        const oldIds = Object.keys(b.sk).map(Number).filter((id) => SK[id] && old(id) > 0 && SK[id].tier !== 90);
         const pas = oldIds.filter((id) => fitPas(SK[id]));
-        if (!mainId || !SK[mainId] || !can(SK[mainId]) && lv(mainId) < old(mainId)) {
+        const mainReady = !!SK[mainId] && (SK[mainId].tier === 90 ? +g('S').lvl >= 80 : can(SK[mainId]) || lv(mainId) >= old(mainId));
+        if (!mainId || !mainReady) {
           // A. trước khi học được chiêu chính
           for (const id of pas.sort((x, y) => SK[x].req - SK[y].req)) await raise(id, old(id));
           const atk = oldIds.filter((id) => fitAtk(SK[id]) && can(SK[id])).sort((x, y) => SK[y].req - SK[x].req)[0];
@@ -2978,7 +2990,7 @@
           // Bị động: chỉ chiêu lối đánh cũ đã đầu tư (từ 10 cấp), cấp cũ cao trước (24/11: 11 điểm dư của nhân vật Côn Lôn
           // đổ vào Thanh Phong Phù – lối đánh cũ chỉ để 5 – thay vì Sương Ngạo Côn Lôn 31)
           const deep = pas.filter((id) => old(id) >= 10).sort((x, y) => old(y) - old(x));
-          if ((g('S').skPts | 0) > 0) for (const id of [mainId, ...slots, ...deep]) if (SK[id]) await raise(id, 99);
+          if ((g('S').skPts | 0) > 0) for (const id of [mainId, ...slots, ...deep]) if (SK[id] && SK[id].tier !== 90) await raise(id, 99);
         }
       }
     } catch (err) {
@@ -2989,6 +3001,24 @@
     const a = Object.entries(done.attr).map(([k, v]) => `${({ str: 'Sức mạnh', dex: 'Thân pháp', vit: 'Sinh khí', eng: 'Nội công' })[k]} +${v}`);
     const s = Object.entries(done.sk).map(([k, v]) => `${k} +${v}`);
     if (a.length || s.length) post({ t: 'buildSpent', lv: +g('S').lvl, attr: a.join(', '), sk: s.join(', ') });
+  };
+  // 📕 30/11: có Đại Thành Bí Kíp (dtbk / dtbk150) thì dùng cho CHIÊU CHÍNH cấp 90 (lên thẳng cấp tối đa) – chỉ chiêu chính,
+  // chỉ khi game cho dùng (dtOk: đã học ≥ 1 cấp, chưa tối đa). Không dùng sách Đại Thừa (bch120/150).
+  let dtAt = 0;
+  const useDaiThanhMain = () => {
+    if (flowBusy || Date.now() - dtAt < 60000) return;
+    dtAt = Date.now();
+    const S = g('S'), SK = g('SK'), ok = g('dtOk'), use = g('useDaiThanh'), have = g('matHave');
+    if (!S || !SK || typeof ok !== 'function' || typeof use !== 'function' || typeof have !== 'function') return;
+    const id = +((g('R').P && g('R').P.main && g('R').P.main.id) || S.main || 0), sk = SK[id];
+    if (!sk || sk.tier !== 90 || !ok(id) || have('misc', sk.h150 ? 'dtbk150' : 'dtbk') < 1) return;
+    const before = S.sk[id] | 0;
+    use(id);
+    setTimeout(() => {
+      const after = g('S').sk[id] | 0;
+      if (after > before) post({ t: 'buildSpent', lv: +g('S').lvl, attr: '', sk: `📕 Đại Thành Bí Kíp: ${sk.n} ${before} → ${after}` });
+      else post({ t: 'log', msg: `dai thanh: ${sk.n} not raised (${before})` });
+    }, 3000);
   };
   // Sau chuyển sinh: kỹ năng cũ học lại được (game tự cộng điểm) thì đặt lại đúng ô như trước. Hết việc hoặc quá 7 ngày thì thôi.
   let slotsAt = 0;
@@ -4140,7 +4170,7 @@
   });
 
   const report = () => {
-    try { if (screenOf() === 'game') { restoreSlots(); restoreBuild(); } } catch (_) {}
+    try { if (screenOf() === 'game') { restoreSlots(); restoreBuild(); useDaiThanhMain(); } } catch (_) {}
     watchMonsters();
     try { handleTabLock(); } catch (err) { post({ t: 'log', msg: 'tab lock failed: ' + err.message }); }
     try { logDialogs(); } catch (err) { post({ t: 'log', msg: 'dialog scan failed: ' + err.message }); }

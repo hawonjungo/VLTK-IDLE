@@ -561,7 +561,7 @@ public sealed class AccountController
                 case "buildSpent":
                 {
                     var parts = new[] { Str(m, "attr"), Str(m, "sk") }.Where(x => x.Length > 0);
-                    var text = $"🔄 Cộng điểm theo lối đánh cũ (cấp {Raw(m, "lv")}): {string.Join(" · ", parts)}";
+                    var text = Str(m, "sk").StartsWith("📕") ? Str(m, "sk") : $"🔄 Cộng điểm theo lối đánh cũ (cấp {Raw(m, "lv")}): {string.Join(" · ", parts)}";
                     Log.Write($"[{Account.Id}] {text}");
                     Note(now, text, StatusLevel.Ok);
                     GameLogSink?.Invoke(Account.Id, new[] { new GameLog.Entry(now, "reborn", "", Account.CharName ?? "", text) });
@@ -825,6 +825,11 @@ public sealed class AccountController
     // Máy chủ game bảo trì (trang game tự hỏi máy chủ, agent nghe câu trả lời). Game vẫn chạy trên trang nhưng không
     // lưu / đồng bộ được → app đứng yên: không đổi chế độ, không mua, không đi thuyền / Boss tuần, không kéo quái.
     public bool Maintenance { get; private set; }
+    // 30/11: máy chủ game ngừng (~13:00–18:00 giờ VN, lúc cập nhật) – cả 8 acc "Chưa kết nối máy chủ" cùng lúc, app tải lại liên
+    // tục và báo "Đứng yên" 136 lần. SessionManager bật cờ này khi MỌI acc đang trong game cùng mất kết nối quá 3 phút →
+    // như bảo trì: không làm gì trong game, không tải lại vì mất kết nối, không báo đứng yên; có kết nối lại thì chạy tiếp.
+    public bool GameDown { get; set; }
+    public DateTime? OfflineSince => _offlineSince;
 
     private bool ApplyMaintenance(bool on, DateTime now)
     {
@@ -1122,9 +1127,28 @@ public sealed class AccountController
         if (list.Count > 0) GameLogSink?.Invoke(Account.Id, list);
     }
 
+    // 30/11: acc mới nhận truy sát ở bản đồ cấp 101 ("Cần đạt cấp 101 để vào Trường Bạch sơn Nam") – app bấm "Đến chỗ" mỗi
+    // phút cả ngày, nhân vật không lên cấp. Nhớ cấp cần: chưa đủ thì không bấm, không kéo về Luyện Công vì truy sát (giữ
+    // truy sát – không bao giờ bỏ), vòng 🔁 chạy bình thường; đủ cấp thì đi tiếp.
+    private int _huntLevelGate;
+    private bool HuntBusy => AssassinActive && !HuntGated; // truy sát chờ đủ cấp: vòng 🔁 / tháp chạy bình thường
+    private bool HuntGated => _huntLevelGate > 0 && HuntName.Length > 0 && (Stats.Level ?? 0) < _huntLevelGate;
+    private static readonly System.Text.RegularExpressions.Regex LevelGatePattern = new(@"Cần đạt cấp (\d+)");
+
     private void OnGameToast(string text, DateTime now)
     {
         Log.Write($"[{Account.Id}] game toast: {text}");
+        if (!BossHkSchedule(now) && HuntName.Length > 0 && LevelGatePattern.Match(text) is { Success: true } lg && int.TryParse(lg.Groups[1].Value, out var need)
+            && (Stats.Level ?? 0) < need)
+        {
+            if (_huntLevelGate != need)
+            {
+                _huntLevelGate = need;
+                _assassinPhase = false;
+                Note(now, $"🗡 {HuntName}: boss ở bản đồ cần cấp {need} – giữ truy sát, cày tới cấp {need} rồi mới đi", StatusLevel.Warn);
+            }
+            return;
+        }
         bool boss = BossHkSchedule(now) || HuntName.Length > 0;
         if (!boss || now - _levelGateAlertAt < TimeSpan.FromMinutes(20)) return;
         _levelGateAlertAt = now;
@@ -1225,7 +1249,7 @@ public sealed class AccountController
         _lastNow = now;
         // Bảo trì: chỉ giữ phần tự hồi phục (trang treo / bị đẩy ra), không làm gì trong game
         SuperviseDailySummary(now);
-        if (Maintenance && Screen == "game") { _stepWatch = null; SuperviseRecovery(now); return; }
+        if ((Maintenance || GameDown) && Screen == "game") { _stepWatch = null; SuperviseRecovery(now); return; }
         SuperviseAway(now); // cả trong đợt Boss Hoàng Kim
         if (Screen == "game" && !Away && Stats.IdleFor(now) > IdleAlertAfter)
             Raise("idle", $"Đứng yên hơn {IdleAlertAfter.TotalMinutes:0} phút (tiền, cấp và tầng tháp không đổi)");
@@ -1446,7 +1470,7 @@ public sealed class AccountController
             Stats.ResetActivity(now);
         }
         if (!on || bossSoon || !L.Worth) return false;
-        if (ModeCode is not (ModeRules.Tower or ModeRules.Thap or ModeRules.Farm) || _ldtBuyingSince is not null || EventRunning(now) || AssassinActive) return false;
+        if (ModeCode is not (ModeRules.Tower or ModeRules.Thap or ModeRules.Farm) || _ldtBuyingSince is not null || EventRunning(now) || HuntBusy) return false;
         if (now - _landCmdAt < LandCmdGap) return true; // đang vào: đừng để vòng 🔁 đưa lại vào tháp
         _landCmdAt = now;
         if (InTower == 1 || ModeRules.IsTowerLike(ModeCode))
@@ -1719,6 +1743,19 @@ public sealed class AccountController
         RunCommand("login", new { user = cred.User, pass = cred.Password });
     }
 
+    // Game ngừng: SessionManager bật/tắt cờ, ghi 1 dòng mỗi lần đổi; thỉnh thoảng tải lại 1 acc để thử xem game mở lại chưa
+    public void SetGameDown(bool down, DateTime now)
+    {
+        if (GameDown == down) return;
+        GameDown = down;
+        _offlineSince = null;
+        Stats.ResetActivity(now);
+        Note(now, down ? "⛔ Máy chủ game đang ngừng (mọi acc mất kết nối) – app chờ, không tải lại liên tục, không báo đứng yên"
+                       : "✅ Máy chủ game có kết nối lại – app chạy tiếp", down ? StatusLevel.Warn : StatusLevel.Ok);
+    }
+
+    public void ProbeReload(DateTime now) => TryReload(now, "thử xem máy chủ game mở lại chưa");
+
     private void TryReload(DateTime now, string reason)
     {
         if (_reloadLimiter.TryAcquire(now))
@@ -1907,7 +1944,7 @@ public sealed class AccountController
     // → bấm lại Leo Tháp (trang tự bấm Luyện Công rồi Leo Tháp nếu nút đã sáng)
     private void SuperviseTowerPresence(DateTime now)
     {
-        bool absent = Screen == "game" && ModeRules.IsTowerLike(ModeCode) && InTower == 0 && !AssassinActive && !IsModeBlocked(ModeCode, now);
+        bool absent = Screen == "game" && ModeRules.IsTowerLike(ModeCode) && InTower == 0 && !HuntBusy && !IsModeBlocked(ModeCode, now);
         if (!absent) { _towerAbsentSince = null; return; }
         if (ModeCode == ModeRules.Tower && TbkLeft == 0 && !TbkBoss)
         {
@@ -1966,7 +2003,7 @@ public sealed class AccountController
 
         // Đang có truy sát (kể cả dở dang từ trước): để yên cho SuperviseAssassinGo đưa ra Luyện Công và đi đánh tới khi hạ.
         // Quá trâu (máu không giảm 15 phút) → bước Sát Thủ nghỉ 60 phút, vòng chạy tiếp, sau đó quay lại đánh.
-        if (AssassinActive && !AssassinStuck(now) && !IsModeBlocked(ModeRules.Assassin, now)) return;
+        if (HuntBusy && !AssassinStuck(now) && !IsModeBlocked(ModeRules.Assassin, now)) return;
         // Đang trên thuyền / đang đánh Boss tuần / chờ xem số lượt có giảm: để yên ở Luyện Công
         // (nút Nhận rương tuần chỉ sáng khi không ở tháp)
         if (EventRunning(now) || _eventCheck is not null) return;
@@ -2401,7 +2438,7 @@ public sealed class AccountController
         var land = LandJewelWanted();
         if (land.Length > 0) return land;
         bool fight = ModeCode is ModeRules.Tower or ModeRules.Thap or ModeRules.Dungeon || BossHkSchedule(now) || BossHkSchedule(now + BossPrepAhead)
-                     || AssassinActive || EventRunning(now) || _eventPhase is not null || _assassinPhase;
+                     || HuntBusy || EventRunning(now) || _eventPhase is not null || _assassinPhase;
         if (fight) return "power";
         // 24/11, bạn dặn: Hồng Ảnh chỉ khi làm việc để lên cấp (Luyện Công, Nhiệm vụ Dã Tẩu, Lửa trại – ở trên), và 10 phút
         // tới không có việc đánh (Boss Hoàng Kim) – tránh đổi sang Hồng Ảnh rồi vài giây sau đổi lại. Còn lại (kể cả đứng
@@ -2521,7 +2558,7 @@ public sealed class AccountController
         // Đang ở tháp: ra Luyện Công (đánh dấu là lệnh của app, không tính là chết trong tháp)
         if (ModeRules.IsTowerLike(ModeCode))
         {
-            if (AssassinActive || EventRunning(now) || now - _rebornFarmAt < TimeSpan.FromMinutes(3)) return;
+            if (HuntBusy || EventRunning(now) || now - _rebornFarmAt < TimeSpan.FromMinutes(3)) return;
             _rebornFarmAt = now;
             _pendingAutoMode = ModeRules.Farm;
             _lastAutoModeCmd = now;
@@ -2536,7 +2573,7 @@ public sealed class AccountController
             return;
         }
         if (!due) return;
-        if (BossHkSchedule(now + TimeSpan.FromMinutes(10)) || _auctionLive || AssassinActive || EventRunning(now)) return;
+        if (BossHkSchedule(now + TimeSpan.FromMinutes(10)) || _auctionLive || HuntBusy || EventRunning(now)) return;
         if (InTower == 1 || ModeCode == ModeRules.Dungeon || _ldtBuyingSince is not null) return;
         if (_rebornPending && now - _rebornAt < TimeSpan.FromMinutes(2)) return;
         if (now - _rebornAt < TimeSpan.FromMinutes(5)) return;
@@ -3024,7 +3061,8 @@ public sealed class AccountController
 
     private void SuperviseAssassinGo(DateTime now)
     {
-        if (!AssassinActive) { _assassinActiveSince = null; _assassinStuckNoted = false; return; }
+        if (!AssassinActive) { _assassinActiveSince = null; _assassinStuckNoted = false; _huntLevelGate = 0; return; }
+        if (HuntGated) { _assassinPhase = false; return; } // chưa đủ cấp vào bản đồ boss: không bấm, cày tiếp
         _assassinActiveSince ??= now;
         if (!Account.AutoMode || Screen != "game") return;
         if (AssassinStuck(now))
@@ -3094,7 +3132,7 @@ public sealed class AccountController
             case "need-farm":
                 RunCommand("mode", ModeRules.Farm);
                 break;
-            case "no-tier":
+            case "no-tier" or "no-tab":
                 // Vừa chuyển sinh, chưa tới cấp Sát Thủ thấp nhất (nút cấp nào cũng mờ): không phải lỗi → bỏ qua 3 giờ, không báo
                 _summonFailures = 0;
                 _modeBlockedUntil[ModeRules.Assassin] = now + TimeSpan.FromHours(3);
@@ -3317,6 +3355,8 @@ public sealed class AccountController
             case "ok": break;
             case "short": Raise("ldt-short", $"Chỉ mua được {bought} lệnh bài, còn thiếu {left} – hết KNB và Đại Hồng Bao"); break;
             case "busy": Note(now, "🛒 Chưa mua được lệnh bài: đang mở bảng trong game, sẽ thử lại lần bấm Nhiệm Vụ / Auto sau"); _ldtTriedDay = null; break;
+            // Acc mới / hết KNB khóa: "kẹt" vì không đủ tiền mua – không phải lỗi giao diện, hôm nay thôi (không báo)
+            case "stuck" when KnbLocked is < 20 || Stats.Level is < 20: Log.Write($"[{Account.Id}] buy tokens: stuck (acc cấp thấp / thiếu KNB khóa) – thôi hôm nay, không báo"); break;
             default: Raise("ldt-error", $"Mua lệnh bài bị lỗi ({r}), đã mua {bought}"); break;
         }
         InfoChanged?.Invoke();

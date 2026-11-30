@@ -1324,7 +1324,10 @@ public class AccountControllerTests
         var t = Run(ctl, T0, 15, Status("game", mode: "farm"));
         for (int i = 0; i < 3; i++) ctl.OnPageMessage("""{"t":"cmdResult","name":"assassin","arg":"","result":"no-tier"}""", t);
         Assert.DoesNotContain(ctl.Activity.Items, e => e.Text.Contains("Gọi Sát Thủ không được"));
+        // 30/11: acc mới chưa có thẻ Sát Thủ ("no-tab") cũng bỏ qua yên lặng
         for (int i = 0; i < 3; i++) ctl.OnPageMessage("""{"t":"cmdResult","name":"assassin","arg":"","result":"no-tab"}""", t);
+        Assert.DoesNotContain(ctl.Activity.Items, e => e.Text.Contains("Gọi Sát Thủ không được"));
+        for (int i = 0; i < 3; i++) ctl.OnPageMessage("""{"t":"cmdResult","name":"assassin","arg":"","result":"no-btn"}""", t);
         Assert.Contains(ctl.Activity.Items, e => e.Text.Contains("Gọi Sát Thủ không được")); // lỗi thật vẫn báo
     }
 
@@ -1408,6 +1411,37 @@ public class AccountControllerTests
         // Hạ xong → ghi nhật ký
         Run(ctl, t, 6, Hunt("farm", ""));
         Assert.Contains(ctl.Activity.Items, e => e.Text.StartsWith("🗡 Xong truy sát: Boss Hoàng Kim (Lệnh Bài)"));
+    }
+
+    [Fact]
+    public void Hunt_on_a_map_above_the_character_level_waits_until_the_level_is_reached()
+    {
+        var (ctl, page, _) = Make();
+        int Goes() => page.Sent.Count(m => m.GetProperty("t").GetString() == "cmd" && m.GetProperty("name").GetString() == "assassinGo");
+        var t0 = T0.AddHours(2);
+        var t = Run(ctl, t0, 15, Hunt("farm", "Boss Hoàng Kim (Lệnh Bài)|100"));
+        ctl.SetAutoMode(true, t);
+        ctl.OnPageMessage("""{"t":"gameToast","text":"Cần đạt cấp 150 để vào Bản Đồ Thử"}""", t);
+        int before = Goes();
+        t = Run(ctl, t, 10 * 60, Hunt("farm", "Boss Hoàng Kim (Lệnh Bài)|100"));
+        Assert.Equal(before, Goes()); // lv 139 < 150: không bấm "Đến chỗ"
+        Assert.Contains(ctl.Activity.Items, e => e.Text.Contains("cần cấp 150"));
+        string lv150 = Hunt("farm", "Boss Hoàng Kim (Lệnh Bài)|100").Replace("\"lv\":\"139\"", "\"lv\":\"150\"");
+        Run(ctl, t, 4 * 60, lv150);
+        Assert.True(Goes() > before); // đủ cấp → đi tiếp, truy sát vẫn giữ
+    }
+
+    [Fact]
+    public void Game_down_keeps_app_still_without_idle_alerts()
+    {
+        var (ctl, _, _) = Make();
+        var problems = new List<string>();
+        ctl.Problem += (k, _) => problems.Add(k);
+        var t = Run(ctl, T0.AddHours(2), 15, Status("game", mode: "farm"));
+        ctl.SetGameDown(true, t);
+        Run(ctl, t, 40 * 60, Status("game", mode: "farm"));
+        Assert.DoesNotContain("idle", problems);
+        Assert.Contains(ctl.Activity.Items, e => e.Text.StartsWith("⛔ Máy chủ game đang ngừng"));
     }
 
     [Fact]

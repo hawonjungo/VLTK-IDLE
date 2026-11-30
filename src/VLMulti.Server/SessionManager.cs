@@ -118,6 +118,7 @@ public sealed class SessionManager : IAsyncDisposable
         {
             var now = DateTime.Now;
             var sessions = Sessions;
+            SuperviseGameDown(now, sessions);
             foreach (var s in sessions) s.Locked(c => c.Tick(now));
             SuperviseHorsesInLand(now);
             SuperviseCho(now);
@@ -873,6 +874,46 @@ public sealed class SessionManager : IAsyncDisposable
     private readonly object _choGate = new();
     private static readonly TimeSpan ChoKeep = TimeSpan.FromDays(3);
     private static string ChoName(string n) => n.StartsWith("Đồ phổ ") ? n["Đồ phổ ".Length..] : n;
+
+    // 30/11: game ngừng nhiều giờ lúc cập nhật → mọi acc "Chưa kết nối máy chủ", app tải lại liên tục và báo "Đứng yên" hàng
+    // trăm lần. Từ 2 acc trong game trở lên mà TẤT CẢ cùng mất kết nối quá 1 phút (trước mốc tự tải lại 2 phút) → game ngừng:
+    // mọi acc chờ như bảo trì. Mỗi 10 phút tải lại 1 acc để thử; có acc nào trong game mà kết nối được → chạy lại bình thường.
+    private bool _gameDown;
+    private DateTime _gameDownProbeAt;
+    private int _gameDownProbeIdx;
+    public static readonly TimeSpan GameDownAfter = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan GameDownProbeEvery = TimeSpan.FromMinutes(10);
+
+    private void SuperviseGameDown(DateTime now, IReadOnlyList<GameSession> sessions)
+    {
+        int inGame = 0, offline = 0, online = 0;
+        foreach (var s in sessions)
+            s.Locked(c =>
+            {
+                if (c.Screen != "game") return;
+                inGame++;
+                if (c.OfflineSince is null) online++;
+                else if (now - c.OfflineSince.Value > GameDownAfter) offline++;
+            });
+        if (!_gameDown && inGame >= 2 && offline == inGame)
+        {
+            _gameDown = true;
+            _gameDownProbeAt = now;
+            Log.Write($"game down: all {inGame} in-game sessions offline");
+            foreach (var s in sessions) s.Locked(c => c.SetGameDown(true, now));
+        }
+        else if (_gameDown && online > 0)
+        {
+            _gameDown = false;
+            Log.Write("game back: a session is online");
+            foreach (var s in sessions) s.Locked(c => c.SetGameDown(false, now));
+        }
+        else if (_gameDown && now - _gameDownProbeAt > GameDownProbeEvery && sessions.Count > 0)
+        {
+            _gameDownProbeAt = now;
+            sessions[_gameDownProbeIdx++ % sessions.Count].Locked(c => c.ProbeReload(now));
+        }
+    }
 
     private void SuperviseCho(DateTime now)
     {
