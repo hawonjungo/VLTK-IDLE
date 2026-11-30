@@ -3355,8 +3355,9 @@ public sealed class AccountController
             case "ok": break;
             case "short": Raise("ldt-short", $"Chỉ mua được {bought} lệnh bài, còn thiếu {left} – hết KNB và Đại Hồng Bao"); break;
             case "busy": Note(now, "🛒 Chưa mua được lệnh bài: đang mở bảng trong game, sẽ thử lại lần bấm Nhiệm Vụ / Auto sau"); _ldtTriedDay = null; break;
-            // Acc mới / hết KNB khóa: "kẹt" vì không đủ tiền mua – không phải lỗi giao diện, hôm nay thôi (không báo)
-            case "stuck" when KnbLocked is < 20 || Stats.Level is < 20: Log.Write($"[{Account.Id}] buy tokens: stuck (acc cấp thấp / thiếu KNB khóa) – thôi hôm nay, không báo"); break;
+            // "Kẹt" = bấm mua mà game không bán thêm (acc mới, thiếu KNB khóa, hay hết suất trong ngày dù bảng còn ghi thiếu –
+            // gặp cả ở acc cấp cao, 26–30/11). Không phải lỗi giao diện: hôm nay thôi, chỉ ghi log, không báo.
+            case "stuck": Log.Write($"[{Account.Id}] buy tokens: stuck – thôi hôm nay, không báo"); break;
             default: Raise("ldt-error", $"Mua lệnh bài bị lỗi ({r}), đã mua {bought}"); break;
         }
         InfoChanged?.Invoke();
