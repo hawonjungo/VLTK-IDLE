@@ -754,6 +754,7 @@ public sealed class AccountController
             if (InTower == 1) _towerEnteredSinceCmd = true;
             // 🏛 Thiên Bảo Khố: phút còn lại hôm nay (-1 = chưa đọc được), rương đã nhận / tối đa
             TbkLeft = s.TryGetProperty("tbkLeft", out var tl) && tl.ValueKind == JsonValueKind.Number ? tl.GetInt32() : -1;
+            HoanTran = Str(s, "ht").Length > 0 ? Str(s, "ht") : HoanTran;
             TbkChest = s.TryGetProperty("tbkChest", out var tc) && tc.ValueKind == JsonValueKind.String ? tc.GetString() ?? "" : TbkChest;
             int I(string k) => s.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
             TbkBoss = I("tbkGb") == 1;
@@ -1914,6 +1915,7 @@ public sealed class AccountController
     public int InTower { get; private set; } = -1;
     public int TbkLeft { get; private set; } = -1;   // 🏛 phút Thiên Bảo Khố còn lại hôm nay (-1 = chưa đọc được)
     public string TbkChest { get; private set; } = "";
+    public string HoanTran { get; private set; } = "";  // 🛡 Hoàn Trận: lượt đã đánh hôm nay / tối đa, ví dụ "1/3"
     public bool TbkBoss { get; private set; }         // Boss Hoàng Kim Thiên Bảo đang chờ (hết phút vẫn vào hạ được)
     public int TbkTok { get; private set; }           // Tín vật Thiên Bảo Khố đang có
     public int TbkTokUsed { get; private set; }

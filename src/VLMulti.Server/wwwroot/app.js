@@ -827,7 +827,7 @@ const COLUMNS = [
   ['Hòm đồ', (a) => (a.bagUsed != null ? `${a.bagUsed}/${a.bagMax}` : null)],
   ['Dã Tẩu hôm nay', (a) => (a.daTau ? (a.daTauMax ? `${a.daTau} · tối đa ${a.daTauMax}` : a.daTau) : null)],
   ['Lệnh bài có', (a) => a.ldtHave], ['LB đã dùng', (a) => a.ldtUsed], ['Mua LB hôm nay', (a) => a.ldtBuy],
-  ['Phó bản', (a) => a.phoBan], ['Thuyền còn', (a) => a.boat], ['Boss tuần còn', (a) => a.weekBoss], ['LB Sát Thủ', (a) => (a.assassin ? a.assassin.split('/')[0] : null)],
+  ['Phó bản', (a) => a.phoBan], ['🛡 Hoàn Trận', (a) => a.hoanTran || null], ['Thuyền còn', (a) => a.boat], ['Boss tuần còn', (a) => a.weekBoss], ['LB Sát Thủ', (a) => (a.assassin ? a.assassin.split('/')[0] : null)],
   ['Chế độ', (a) => a.mode], ['Trạng thái', (a) => (a.enabled ? a.screenLabel : 'Đã tắt')],
   ['Vạn/giờ', (a) => (a.ratePerHour ? a.ratePerHour + '/giờ' : null)], ['Lên cấp', (a) => (a.levelsGained > 0 ? '+' + a.levelsGained : null)],
   ['Tầng tháp', towerText], ['Lên 1 giờ qua', climbText], ['Ra khỏi tháp', (a) => a.towerFalls || null],

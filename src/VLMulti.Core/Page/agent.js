@@ -4213,7 +4213,18 @@
     sysActive: sysActive(), away: !!playHereButton(), flowBusy, unreadable: [...unreadable],
   });
 
+  // 🛡 Hoàn Trận: lượt đã đánh hôm nay / tối đa ("1/3"), đọc bằng lệnh chỉ-xem ht.xem mỗi 15 phút (và ngay khi vào game)
+  let htAt = 0;
+  const htPeek = () => {
+    if (Date.now() - htAt < 15 * 60e3 || !window.H5 || typeof window.H5.call !== 'function') return;
+    htAt = Date.now();
+    window.H5.call('ht.xem', {}).then((x) => {
+      const l = x && x.luot;
+      quests.ht = Array.isArray(l) ? `${l[0]}/${l[1]}` + (x.phong && x.phong.tt === 'chay' ? ' · đang đánh' : '') : (x && x.bat === false ? 'đóng' : '');
+    }, () => { htAt = Date.now() - 13 * 60e3; }); // lỗi: 2 phút nữa thử lại
+  };
   const report = () => {
+    try { if (screenOf() === 'game') htPeek(); } catch (_) {}
     try { if (screenOf() === 'game') { restoreSlots(); restoreBuild(); useDaiThanhMain(); } } catch (_) {}
     watchMonsters();
     try { handleTabLock(); } catch (err) { post({ t: 'log', msg: 'tab lock failed: ' + err.message }); }
@@ -4260,6 +4271,7 @@
       hk: screen === 'game' ? quests.hk || '' : '',         // trạng thái Boss Hoàng Kim
       st: screen === 'game' ? quests.st || '' : '',         // Lệnh Bài Sát Thủ đang có / đã hạ
       boat: screen === 'game' ? quests.boat || '' : '',     // chuyến thuyền còn hôm nay "2/3"
+      ht: screen === 'game' ? quests.ht || '' : '',         // 🛡 Hoàn Trận: lượt hôm nay "1/3"
       wb: screen === 'game' ? quests.wb || '' : '',         // lượt Boss tuần còn "3/3" (+ " claim" khi nhận được rương tuần)
       bt: inMaintenance() ? 1 : 0,                          // máy chủ game đang bảo trì
       // Kết nối máy chủ game (H5.ws): 0 khi đã vào game mà kết nối không mở – mọi lệnh game trả "Chưa kết nối máy chủ"

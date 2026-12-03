@@ -239,6 +239,7 @@ public sealed class SessionManager : IAsyncDisposable
                     assassin = c.Assassin,
                     maintenance = c.Maintenance,
                     boat = c.Boat,
+                    hoanTran = c.HoanTran,
                     weekBoss = c.WeekBoss.Replace(" claim", ""),
                     autoChain = acc.AutoMode && c.Screen == "game"
                         ? c.AutoChain(now).Select(x => new { mode = x.Mode, label = x.Label, state = x.State, detail = x.Detail }).ToList()
