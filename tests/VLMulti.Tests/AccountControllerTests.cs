@@ -1245,6 +1245,22 @@ public class AccountControllerTests
     }
 
     [Fact]
+    public void Dashboard_knb_transfer_opens_big_red_packets_first_and_zero_means_all()
+    {
+        var (ctl, page, cfg) = Make();
+        cfg.Accounts[0].CharName = "Phụ";
+        cfg.Accounts[1].CharName = "Chính";
+        string St() => JsonSerializer.Serialize(new { t = "status", screen = "game", name = "Phụ", lv = "150", gold = "1 vạn", knb = "5000 🔒1", mode = "farm", modeText = "farm", zone = "Hoa Sơn" });
+        var t = Run(ctl, T0, 30, St());
+        Assert.Equal("bad-amount", ctl.TransferKnb("Chính", -1, t));
+        Assert.Equal("send", ctl.TransferKnb("Chính", 0, t));
+        var arg = page.Sent.Last(m => m.GetProperty("t").GetString() == "knbSend").GetProperty("arg");
+        Assert.True(arg.GetProperty("openBig").GetBoolean());
+        Assert.Equal(0, arg.GetProperty("amount").GetInt64());
+        Assert.Equal(0, arg.GetProperty("keep").GetInt32());
+    }
+
+    [Fact]
     public void Hoan_is_used_on_a_hard_tower_floor_and_at_the_start_of_a_boss_wave()
     {
         var (ctl, page, cfg) = Make();

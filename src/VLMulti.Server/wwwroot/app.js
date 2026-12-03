@@ -575,15 +575,17 @@ async function openKnbTransfer() {
   const info = h('p', { class: 'dim' });
   const showInfo = () => { const a = fromAcc(); info.textContent = a ? `${a.name}: ${kn(a.knb ?? 0)} KNB · 🔒 ${kn(a.knbLocked ?? 0)} khóa (không gửi được)` : ''; };
   from.addEventListener('change', showInfo); showInfo();
-  const all = h('button', { class: 'pill-btn', text: 'Tất cả', onclick: () => { const a = fromAcc(); amount.value = String(Math.floor(a?.knb ?? 0)); } });
+  // "Tất cả": gửi hết KNB có sau khi mở Đại Hồng Bao (số 0 gửi lên server = tất cả)
+  let sendAll = false;
+  amount.addEventListener('input', () => { sendAll = false; amount.placeholder = 'Số KNB'; });
+  const all = h('button', { class: 'pill-btn', text: 'Tất cả', onclick: () => { sendAll = true; amount.value = ''; amount.placeholder = 'Tất cả (gồm Đại Hồng Bao)'; } });
   const send = h('button', { class: 'btn primary', text: 'Gửi', onclick: async () => {
-    const a = fromAcc(), n = Math.floor(+amount.value || 0);
+    const a = fromAcc(), n = sendAll ? 0 : Math.floor(+amount.value || 0), what = sendAll ? 'tất cả KNB' : `${kn(n)} KNB`;
     if (!a) return toast('Chọn acc gửi');
     if (a.name === to.value) return toast('Acc gửi và acc nhận phải khác nhau');
-    if (n < 1) return toast('Nhập số KNB');
-    if (a.knb != null && n > a.knb) return toast(`${a.name} chỉ có ${kn(a.knb)} KNB`);
-    if (!confirm(`Gửi ${kn(n)} KNB từ ${a.name} → ${to.value}?`)) return;
-    try { await api('knb/transfer', { from: a.id, to: to.value, amount: n }); toast(`💱 ${a.name} đang gửi ${kn(n)} KNB cho ${to.value}`); amount.value = ''; }
+    if (!sendAll && n < 1) return toast('Nhập số KNB');
+    if (!confirm(`Mở hết Đại Hồng Bao rồi gửi ${what} từ ${a.name} → ${to.value}?`)) return;
+    try { await api('knb/transfer', { from: a.id, to: to.value, amount: n }); toast(`💱 ${a.name} mở Đại Hồng Bao rồi gửi ${what} cho ${to.value}`); amount.value = ''; sendAll = false; amount.placeholder = 'Số KNB'; }
     catch (e) { toast(e.message); }
     renderKnbHistory();
   } });
@@ -591,7 +593,7 @@ async function openKnbTransfer() {
   openModal(knbTfTitle, [
     h('div', { class: 'form-grid' }, [h('label', { text: 'Từ acc' }), from, h('label', { text: 'Gửi cho' }), to, h('label', { text: 'Số KNB' }), h('span', {}, [amount, ' ', all])]),
     info,
-    h('p', { class: 'dim', text: 'Acc gửi tự mua Thẻ Giao Dịch (200 KNB khóa, 24 giờ) nếu chưa có. Acc đang bận việc khác thì tự gửi khi xong. Acc nhận tự nhận thư ngay sau đó.' }),
+    h('p', { class: 'dim', text: 'Acc gửi mở hết Đại Hồng Bao trước khi gửi. Acc gửi tự mua Thẻ Giao Dịch (200 KNB khóa, 24 giờ) nếu chưa có. Acc đang bận việc khác thì tự gửi khi xong. Acc nhận tự nhận thư ngay sau đó.' }),
     send,
     h('h4', { text: 'Lần chuyển gần đây' }),
     hist,
@@ -605,7 +607,7 @@ async function renderKnbHistory() {
   let rows = [];
   try { rows = await api('knb/transfers'); } catch (e) { if (e.message !== 'unauthorized') box.replaceChildren(h('p', { class: 'warn', text: '⚠ ' + e.message })); return; }
   const t = (x) => new Date(new Date(x.at).getTime() + 7 * 3600e3).toISOString().slice(11, 16);
-  box.replaceChildren(...(rows.length ? rows.map((x) => h('div', { text: `${t(x)} · ${x.fromName} → ${x.to}: ${kn(x.amount)} KNB · ${x.status}${x.sent && x.sent !== x.amount ? ` (${kn(x.sent)})` : ''}` }))
+  box.replaceChildren(...(rows.length ? rows.map((x) => h('div', { text: `${t(x)} · ${x.fromName} → ${x.to}: ${x.amount ? kn(x.amount) + ' KNB' : 'tất cả KNB'} · ${x.status}${x.sent && x.sent !== x.amount ? ` (${kn(x.sent)})` : ''}` }))
     : [h('p', { class: 'dim', text: 'Chưa có.' })]));
   if (rows.some((x) => x.status === 'đang gửi')) knbTfTimer = setTimeout(renderKnbHistory, 5000);
 }

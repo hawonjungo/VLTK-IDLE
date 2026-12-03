@@ -2314,6 +2314,7 @@ public sealed class AccountController
         if (transferTo.Length > 0)
         {
             var sent = Int("sent");
+            if (Int("opened") > 0) Note(now, $"🧧 Mở {Int("opened")} Đại Hồng Bao (+{Int("gained"):N0} KNB) trước khi chuyển", StatusLevel.Ok);
             if (Str(m, "card") == "bought") Note(now, "🤝 Mua Thẻ Giao Dịch (−200 KNB khóa, 24 giờ) để chuyển KNB", StatusLevel.Ok);
             if (sent > 0) Note(now, $"💱 Chuyển {sent:N0} KNB cho {transferTo} (còn {Int("knb"):N0})", StatusLevel.Ok);
             else Note(now, $"💱 Chuyển KNB cho {transferTo} không được ({r}{(Str(m, "card") is { Length: > 0 } c && r == "no-card" ? ": " + c : "")})", StatusLevel.Warn);
@@ -2801,13 +2802,14 @@ public sealed class AccountController
         if (Maintenance || GameDown) return "game-down";
         var own = cfg.Accounts.Select(a => a.CharName ?? "").Where(n => n.Length > 0).Distinct().ToArray();
         if (!own.Contains(to) || to == Account.CharName) return "bad-target";
-        if (amount < 1) return "bad-amount";
+        if (amount < 0) return "bad-amount"; // 0 = tất cả (sau khi mở Đại Hồng Bao)
         if (_knbSendPending && now - _knbSendTry < TimeSpan.FromMinutes(4)) return "busy";
         _knbTransferTo = to;
         _knbTransferAmount = amount;
         _knbSendTry = now;
         _knbSendPending = true;
-        Post(new { t = "knbSend", arg = new { op = "send", to, amount, keep = 0, openBig = false, allowed = own, min = 1, minCard = 1, dp = false } });
+        // Mở hết Đại Hồng Bao trước rồi mới gửi, để KNB trong bao cũng chuyển được
+        Post(new { t = "knbSend", arg = new { op = "send", to, amount, keep = 0, openBig = true, allowed = own, min = 1, minCard = 1, dp = false } });
         return "send";
     }
 

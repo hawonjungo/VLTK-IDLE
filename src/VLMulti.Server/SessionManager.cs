@@ -1127,7 +1127,7 @@ public sealed class SessionManager : IAsyncDisposable
         if (from is null) return "Không thấy acc gửi";
         to = (to ?? "").Trim();
         if (!sessions.Any(s => s.Account.CharName == to)) return "Acc nhận không phải acc của bạn trên server này";
-        if (amount < 1) return "Số KNB phải lớn hơn 0";
+        if (amount < 0) return "Số KNB không hợp lệ"; // 0 = tất cả
         var now = DateTime.Now;
         string r = "";
         string fromName = "";
