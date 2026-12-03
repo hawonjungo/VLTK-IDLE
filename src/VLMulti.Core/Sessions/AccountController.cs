@@ -1281,6 +1281,9 @@ public sealed class AccountController
         }
         if (handsOff)
         {
+            // 03/12: đấu giá Đồ phổ bang chỉ là lệnh gửi máy chủ (không mở bảng) → vẫn theo dõi lúc đánh boss. Trước đây acc chính
+            // đánh Boss Hoàng Kim (Lệnh Bài) 15 phút đúng lúc cuối phiên, người khác trả 13 402 KNB mà app không trả lại.
+            SuperviseAuction(now);
             SuperviseHoan(now, boss: true);
             _stepWatch = null; // game tự đưa đi đánh boss: thời gian này không tính là kẹt
             SuperviseRecovery(now);
@@ -1292,6 +1295,7 @@ public sealed class AccountController
             _stepWatch = null;
             Stats.MarkProgress(now);
             if (Land is { In: true } land && StatusText != land.Text) SetStatus(land.Text, StatusLevel.Ok);
+            SuperviseAuction(now);
             SuperviseJewel(now);
             SuperviseBuffs(now);
             SuperviseRecovery(now);
