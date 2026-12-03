@@ -105,12 +105,12 @@ public sealed class AppSettings
     public int GsRedBelowLv { get; set; } = 120;
     // 🎁 Acc phụ đủ 1 000 điểm Phúc Duyên → mở ×100 Rương Phúc Duyên; mọi acc mở hết Đại Hồng Bao (acc chính giữ điểm để ép đồ)
     public bool PdOpenOn { get; set; } = true;
-    // 🛡 Hoàn Trận (thủ thành 8 người, thắng 1 000 KNB / lượt, 3 lượt / ngày): từ HtHourVn giờ sáng (giờ VN) acc chính tạo phòng,
-    // các acc khác vào, tự đánh đủ lượt. Cần đủ số người game yêu cầu (8) trong game.
-    // 04/12: game chỉ cho tối đa 2 người chung mạng (cùng IP) mỗi phòng → các acc trên cùng 1 server không tự lập đủ phòng.
-    // Mặc định tắt; không lách giới hạn IP.
+    // 🛡 Hoàn Trận (thủ thành 8 người, thắng 1 000 KNB khóa / lượt, 3 lượt / ngày). Game chỉ cho tối đa 2 người chung mạng
+    // (cùng IP) mỗi phòng → các acc đi theo cặp: vào phòng người khác còn đủ 2 chỗ, không có thì tạo phòng và rao lên kênh Thế
+    // giới. Chỉ bắt đầu trong khung HtHourVn–HtToVn giờ VN (giờ đông người), không khi sắp tới Boss Hoàng Kim. Không lách giới hạn IP.
     public bool HtOn { get; set; } = false;
-    public int HtHourVn { get; set; } = 3;
+    public int HtHourVn { get; set; } = 16;
+    public int HtToVn { get; set; } = 22;
     public int GsGoldKeepVan { get; set; } = 1000;
     // Cống hiến vạn mỗi ngày tới GuildDailyAmount vạn (0 = tắt; 5.000 / 10.000 / 20.000 – game cho tối đa 20.000/ngày):
     // thiếu vạn thì mở Hồng Bao, hết Hồng Bao thì chừa lại GuildDonateReserve vạn

@@ -1948,6 +1948,9 @@ public sealed class AccountController
         HtBusy = on;
         Note(now, on ? "🛡 Hoàn Trận: tạm dừng việc khác để đánh trận" : "🛡 Xong Hoàn Trận: chạy lại bình thường", StatusLevel.Ok);
     }
+    // Rảnh để đánh Hoàn Trận: không đang đi sự kiện (thuyền / Boss tuần), không ở Lãnh địa bang, không đi săn, không dính Boss HK
+    public bool HtFree(DateTime now) => !EventRunning(now) && Land is not { In: true } && !HuntBusy && !BossHkSchedule(now)
+        && !(_bossEngagedAt is { } e && now - e < BossFightMax && !(_bossDoneAt is { } d && d >= e));
     public bool HtPost(object arg)
     {
         if (Screen != "game" || Away) return false;

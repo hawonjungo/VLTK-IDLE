@@ -4317,6 +4317,8 @@
         Object.assign(res, { bat: !!(x && x.bat), luot: (x && x.luot) || null, canDu: +(x && x.canDu) || 8 });
         if (Array.isArray(res.luot)) quests.ht = `${res.luot[0]}/${res.luot[1]}` + (p && p.tt === 'chay' ? ' · đang đánh' : '');
         if (p) res.phong = { id: p.id, tt: p.tt, chu: String(p.chu), n: ng.length, ss: ng.filter((m) => m.ss).length };
+        res.me = String((window.H5.st && window.H5.st.char && window.H5.st.char.id) || '');
+        res.ds = ((x && x.ds) || []).map((r) => ({ id: r.id, n: +r.n || 0, max: +r.max || 8 }));
       } else if (arg.op === 'tao') {
         const r = await htCall('ht.tao'); res.id = r && r.id;
       } else if (arg.op === 'vao') {
@@ -4327,6 +4329,8 @@
         await htCall('ht.bd');
       } else if (arg.op === 'roi') {
         await htCall('ht.roi');
+      } else if (arg.op === 'moi') {
+        await htCall('ht.moi'); // rao phòng lên kênh Thế giới (game: 60 giây 1 lần)
       }
       if (arg.op === 'roi') htAuto.on = false;
       if (['tao', 'vao', 'bd', 'play'].includes(arg.op)) {
