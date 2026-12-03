@@ -580,7 +580,9 @@ public sealed class AccountController
                 case "choSellResult":
                 {
                     var listed = m.TryGetProperty("listed", out var lv) && lv.ValueKind == JsonValueKind.Array ? lv.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : new List<string>();
-                    Log.Write($"[{Account.Id}] cho sell: {Str(m, "r")} back={Raw(m, "back")} card={Str(m, "card")} listed=[{string.Join(", ", listed)}]");
+                    var moved = m.TryGetProperty("moved", out var mvv) && mvv.ValueKind == JsonValueKind.Array ? mvv.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : new List<string>();
+                    Log.Write($"[{Account.Id}] cho sell: {Str(m, "r")} back={Raw(m, "back")} card={Str(m, "card")} listed=[{string.Join(", ", listed)}]{(moved.Count > 0 ? $" moved=[{string.Join(", ", moved)}]" : "")}{(Str(m, "moveErr").Length > 0 ? " moveErr=" + Str(m, "moveErr") : "")}");
+                    if (moved.Count > 0) Note(now, $"🏪 Có người rao rẻ hơn → gỡ để bày lại: {string.Join(", ", moved)}", StatusLevel.Ok);
                     if (listed.Count > 0)
                     {
                         var text = $"🏪 Bày bán Đồ phổ: {string.Join(", ", listed.Select(x => { var i = x.LastIndexOf(' '); return i > 0 && long.TryParse(x[(i + 1)..], out var p) ? $"{x[..i]} {p:N0} KNB" : x; }))}";

@@ -495,15 +495,16 @@ async function renderCho() {
   const on = h('input', { type: 'checkbox', onchange: async (e) => { try { await api('cho/on', { on: e.target.checked }); } catch (err) { toast(err.message); } renderCho(); } });
   on.checked = !!st.on;
   parts.push(h('label', { class: 'check-row' }, [on, `Tự bày bán ở Chợ (acc chính: ${st.main || 'chưa chọn ở ⚙ › 💰 KNB'})`]));
-  parts.push(h('p', { class: 'dim', text: 'Giá: rẻ hơn giá rao thấp nhất 2%, sàn 70% giá rao trung bình 3 ngày. 2 giờ không ai mua → bày lại, hạ 5% mỗi lần, tối đa 6 lần. Luôn giữ Đồ phổ nâng được Thiên Tứ và đồ môn phái của bạn. Chừa 2 ô bày bán cho bạn.' }));
+  parts.push(h('p', { class: 'dim', text: 'Giá theo Chợ 7 ngày: rẻ hơn giá người khác đang rao thấp nhất 2% (bỏ qua giá rao dưới 50% giá đã bán); không ai rao thì theo giá đã bán gần đây; chưa từng bán thì theo giá bạn đặt. Sàn 70% giá đã bán. Món đang bày bị rao rẻ hơn → tự gỡ và bày lại (mỗi món tối đa 1 lần / giờ). Luôn giữ Đồ phổ nâng được Thiên Tứ và đồ môn phái của bạn. Chừa 2 ô bày bán cho bạn.' }));
 
   const items = (st.items && st.items.items) || [];
   parts.push(h('h3', { text: `Đồ phổ của ${st.main || 'acc chính'}` + (st.itemsAt ? ` · đọc lúc ${st.itemsAt}` : '') }));
   if (!items.length) parts.push(h('p', { class: 'dim', text: st.itemsAt ? 'Không có Đồ phổ nào.' : 'Chưa đọc túi acc chính (vài phút sau khi máy chủ khởi động).' }));
   const label = (x) => ({
-    keep: `giữ – ${x.why}`, wait: x.price ? `chờ lượt bày · ${kn(x.price)} KNB` : 'chờ lượt bày', 'no-price': 'chưa ai rao – nhập giá',
+    keep: `giữ – ${x.why}`, wait: x.price ? `chờ lượt bày · ${kn(x.price)} KNB${x.src ? ` (${x.src})` : ''}` : 'chờ lượt bày', 'no-price': 'chưa ai rao / bán – nhập giá',
     'max-tries': 'đã bày 6 lần không bán được', 'no-card': 'chưa mua được Thẻ Giao Dịch',
-    listed: `vừa bày ${kn(x.price)} KNB`, 'on-market': `đang bày ${kn(x.price)} KNB`,
+    listed: `vừa bày ${kn(x.price)} KNB${x.src ? ` (${x.src})` : ''}`,
+    'on-market': `đang bày ${kn(x.price)} KNB` + (x.movedAt ? ` · đổi giá lúc ${new Date(x.movedAt + 7 * 3600e3).toISOString().slice(11, 16)}` : ''),
   })[x.state] || x.state;
   const manual = Object.fromEntries((st.prices || []).filter((p) => p.src === 'bạn đặt').map((p) => [p.n, p.p]));
   const list = h('div', { class: 'cho-items' });
@@ -524,7 +525,7 @@ async function renderCho() {
   parts.push(list);
 
   const rows = st.rows || [];
-  parts.push(h('h3', { text: `Bảng giá Chợ 3 ngày · ${rows.length} món · ${kn(st.listings)} lượt bày · ${kn(st.soldTotal)} đã bán` }));
+  parts.push(h('h3', { text: `Bảng giá Chợ 7 ngày · ${rows.length} món · ${kn(st.listings)} lượt bày · ${kn(st.soldTotal)} đã bán` }));
   const q = h('input', { type: 'search', placeholder: 'Tìm món…', class: 'cho-search' });
   const tbl = h('div', { class: 'cho-table' });
   const draw = () => {
@@ -536,7 +537,7 @@ async function renderCho() {
         h('span', { text: r.open ? `${kn(r.min)} (${r.open})` : '–' }),
         h('span', { text: kn(r.med) }),
         h('span', { text: r.sold ? `${r.sold} · ${kn(r.soldMed)}` : '–' }),
-        h('span', { text: r.p ? kn(r.p) : '–' }),
+        h('span', { text: r.p ? `${kn(r.p)} (${r.src})` : '–' }),
       ]));
   };
   q.addEventListener('input', draw);

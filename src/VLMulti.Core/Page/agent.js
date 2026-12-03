@@ -2004,12 +2004,13 @@
     }
     return { keep, sell };
   };
-  // 🏪 Bán Đồ phổ ở Chợ (acc chính). Máy chủ gửi giá từng món (arg.prices[tên món ghép] = { p, floor }): rẻ hơn giá
-  // người khác đang rao thấp nhất 2%, sàn 70% giá rao trung bình; món chưa ai rao thì giá bạn đặt. Mỗi lần bày lại (hết 2
-  // giờ không ai mua – Chợ trả món về Hộp thư) hạ 5%, không dưới sàn, tối đa 6 lần (đếm theo món, nhớ trong trình duyệt).
+  // 🏪 Bán Đồ phổ ở Chợ (acc chính). Máy chủ gửi giá từng món theo Chợ 7 ngày (arg.prices[tên món ghép] = { p, floor, src },
+  // xem ChoPricing.cs). Món đang bày mà có người rao rẻ hơn → gỡ (cho.huy, món về Hộp thư) rồi bày lại theo giá mới, mỗi
+  // món tối đa 1 lần / giờ. Hết 2 giờ không ai mua (Chợ trả món về Hộp thư) → bày lại theo giá Chợ lúc đó.
   // Không bao giờ bày món nên giữ (dpKeepWhy: nâng được Thiên Tứ / đồ môn phái acc bạn đang chơi). Chừa ô bày cho bạn
   // (tối đa arg.maxMine món của acc này trên Chợ, game cho 10). Cần Thẻ Giao Dịch: chỉ mua khi thật sự có món để bày.
-  const CHO_TRIES_KEY = 'vl.choTries';
+  const CHO_TRIES_KEY = 'vl.choTries', CHO_MOVED_KEY = 'vl.choMoved', CHO_MOVE_EVERY = 3600e3;
+  const choName = (iname) => String(iname || '').replace(/^Đồ phổ /, '');
   const choTakeReturns = async () => {
     // Thư "Chợ" có Đồ phổ: món gỡ / hết hạn trả về, hoặc tiền bán được. Thư Chợ khác (đồ bạn tự bày) để bạn tự xử lý.
     let n = 0;
@@ -2031,12 +2032,31 @@
     if (flowBusy || anyWindowOpen()) return { r: 'busy' };
     if (inBossHk()) return { r: 'boss-hk' };
     flowBusy = true;
-    const res = { r: 'ok', back: 0, listed: [], items: [], card: '' };
-    let tries = {};
+    const res = { r: 'ok', back: 0, listed: [], moved: [], items: [], card: '' };
+    let tries = {}, moved = {};
     try { tries = JSON.parse(localStorage.getItem(CHO_TRIES_KEY) || '{}') || {}; } catch (_) {}
+    try { moved = JSON.parse(localStorage.getItem(CHO_MOVED_KEY) || '{}') || {}; } catch (_) {}
     try {
+      let ds = await window.H5.call('cho.ds', {});
+      // Gỡ món đang bày bị người khác rao rẻ hơn (rẻ hơn hoặc bằng giá mình) để bày lại theo giá mới
+      if (arg.sell) {
+        const all = (ds && ds.ds) || [];
+        for (const d of all.filter((x) => x.mine && x.item && /^Đồ phổ /.test(String(x.iname)))) {
+          const pr = (arg.prices || {})[choName(d.iname)], price = +d.price;
+          if (!pr || !(+pr.p < price * 0.99) || Date.now() - (+moved[d.item.id] || 0) < CHO_MOVE_EVERY) continue;
+          if (!all.some((o) => !o.mine && o.iname === d.iname && (o.cur || 'knb') === 'knb' && +o.price > 0 && +o.price <= price)) continue;
+          if (!res.card) res.card = await ensureTradeCard();
+          if (!['have', 'bought', 'bought-unseen'].includes(res.card)) break; // không bày lại được thì đừng gỡ
+          try {
+            await window.H5.call('cho.huy', { id: +d.id });
+            moved[d.item.id] = Date.now();
+            res.moved.push(`${choName(d.iname)} ${price}→${pr.p}`);
+          } catch (e) { res.moveErr = String((e && (e.msg || e.message)) || e).slice(0, 60); }
+          await sleep(600);
+        }
+      }
       res.back = await choTakeReturns();
-      const ds = await window.H5.call('cho.ds', {});
+      if (res.moved.length) ds = await window.H5.call('cho.ds', {});
       const mine = ((ds && ds.ds) || []).filter((d) => d.mine);
       const listed = new Map(mine.filter((d) => d.item).map((d) => [d.item.id, d.price]));
       let slots = Math.min(+arg.maxMine || 8, +(ds && ds.max) || 10) - mine.length;
@@ -2049,8 +2069,8 @@
         if (why) continue;
         const pr = (arg.prices || {})[made];
         if (!pr) { row.state = 'no-price'; continue; }
-        if (row.tries >= 6) { row.state = 'max-tries'; continue; }
-        row.price = Math.max(+pr.floor || 0, Math.round(+pr.p * Math.pow(0.95, row.tries)));
+        row.price = Math.max(+pr.floor || 0, Math.round(+pr.p));
+        row.src = pr.src || '';
         if (!arg.sell || slots <= 0) continue;
         if (!res.card) res.card = await ensureTradeCard();
         if (!['have', 'bought', 'bought-unseen'].includes(res.card)) { row.state = 'no-card'; continue; }
@@ -2062,11 +2082,12 @@
         await sleep(600);
       }
       // Món đang bày (không còn trong túi): ghi để xem
-      for (const d of mine) if (d.item && /^Đồ phổ /.test(String(d.iname))) res.items.push({ id: d.item.id, n: String(d.iname).replace(/^Đồ phổ /, ''), why: '', tries: tries[d.item.id] | 0, price: +d.price, state: 'on-market', het: +d.het || 0 });
+      for (const d of mine) if (d.item && /^Đồ phổ /.test(String(d.iname))) res.items.push({ id: d.item.id, n: choName(d.iname), why: '', tries: tries[d.item.id] | 0, price: +d.price, state: 'on-market', het: +d.het || 0, movedAt: +moved[d.item.id] || 0 });
       // Món đã đi (bán được) thì bỏ khỏi bộ đếm
       const live = new Set(res.items.map((x) => String(x.id)));
       for (const k of Object.keys(tries)) if (!live.has(String(k))) delete tries[k];
-      try { localStorage.setItem(CHO_TRIES_KEY, JSON.stringify(tries)); } catch (_) {}
+      for (const k of Object.keys(moved)) if (!live.has(String(k))) delete moved[k];
+      try { localStorage.setItem(CHO_TRIES_KEY, JSON.stringify(tries)); localStorage.setItem(CHO_MOVED_KEY, JSON.stringify(moved)); } catch (_) {}
     } catch (err) {
       res.r = 'error: ' + err.message;
     } finally {

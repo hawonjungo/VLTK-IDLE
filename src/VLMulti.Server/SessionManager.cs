@@ -863,10 +863,11 @@ public sealed class SessionManager : IAsyncDisposable
     // ---------- 🏪 Chợ: giá Đồ phổ + acc chính tự bày bán ----------
     // Mỗi 5 phút một acc đọc danh sách Chợ (cho.ds, chỉ đọc). data/cho.csv: "add,utc,id,giá,tiền,người bán,bày lúc,hết hạn,
     // của mình,tên" khi thấy món mới; "gone,utc,id,sớm" khi món biến mất – sớm=1 (còn hơn 5 phút mới hết hạn) gần như chắc
-    // là đã bán. Giữ 3 ngày gần nhất trong bộ nhớ để tính giá (ChoPrices) và hiện bảng giá (🏪 trên trang).
+    // là đã bán. Giữ 7 ngày gần nhất trong bộ nhớ để tính giá (ChoPrices) và hiện bảng giá (🏪 trên trang).
     private sealed class ChoListing
     {
         public string Name = "";   // tên món ghép (bỏ "Đồ phổ ")
+        public string Cur = "knb"; // tiền rao (chỉ tính giá rao bằng KNB)
         public long Price, Het;
         public bool Mine, Open = true, Sold;
         public DateTime At;
@@ -876,7 +877,7 @@ public sealed class SessionManager : IAsyncDisposable
     private JsonElement? _choItems; // kết quả lượt bày gần nhất của acc chính
     private DateTime _choItemsAt;
     private readonly object _choGate = new();
-    private static readonly TimeSpan ChoKeep = TimeSpan.FromDays(3);
+    private static readonly TimeSpan ChoKeep = TimeSpan.FromDays(7);
     private static string ChoName(string n) => n.StartsWith("Đồ phổ ") ? n["Đồ phổ ".Length..] : n;
 
     // 30/11: game ngừng nhiều giờ lúc cập nhật → mọi acc "Chưa kết nối máy chủ", app tải lại liên tục và báo "Đứng yên" hàng
@@ -943,7 +944,7 @@ public sealed class SessionManager : IAsyncDisposable
             var f = SplitCsv(line);
             if (f.Count > 9 && f[0] == "add" && long.TryParse(f[2], out var id)
                 && DateTime.TryParse(f[1], null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at) && at >= since)
-                _cho[id] = new ChoListing { Name = ChoName(f[9]), Price = long.TryParse(f[3], out var p) ? p : 0, Het = long.TryParse(f[7], out var h) ? h : 0, Mine = f[8] == "1", At = at };
+                _cho[id] = new ChoListing { Name = ChoName(f[9]), Cur = f[4].Length > 0 ? f[4] : "knb", Price = long.TryParse(f[3], out var p) ? p : 0, Het = long.TryParse(f[7], out var h) ? h : 0, Mine = f[8] == "1", At = at };
             else if (f.Count > 3 && f[0] == "gone" && long.TryParse(f[2], out var gid) && _cho.TryGetValue(gid, out var g)) { g.Open = false; g.Sold = f[3] == "1"; }
         }
     }
@@ -993,7 +994,7 @@ public sealed class SessionManager : IAsyncDisposable
                     long L(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? (long)v.GetDouble() : 0;
                     string S(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
                     bool mine = r.TryGetProperty("mine", out var mv) && mv.ValueKind == JsonValueKind.True;
-                    _cho[id] = new ChoListing { Name = ChoName(S("n")), Price = L("p"), Het = L("h"), Mine = mine, At = utcNow };
+                    _cho[id] = new ChoListing { Name = ChoName(S("n")), Cur = S("cur") is { Length: > 0 } cur ? cur : "knb", Price = L("p"), Het = L("h"), Mine = mine, At = utcNow };
                     lines.Add($"add,{utc},{id},{L("p")},{S("cur")},{Csv(S("s"))},{L("c")},{L("h")},{(mine ? 1 : 0)},{Csv(S("n"))}");
                 }
                 foreach (var (id, x) in open.Where(x => !seen.Contains(x.Key)))
@@ -1010,27 +1011,17 @@ public sealed class SessionManager : IAsyncDisposable
         }
     }
 
-    // Giá bày từng món (tên món ghép → giá, sàn, nguồn). Có người khác đang rao: rẻ hơn giá thấp nhất 2%, sàn 70% giá rao
-    // trung bình 3 ngày (không tính món của mình). Chưa ai rao: giá bạn đặt (ChoPrices), sàn 70%.
     private Dictionary<string, (long P, long Floor, string Src)> ChoPrices()
     {
         Dictionary<string, long> manual;
         lock (_gate) manual = new(_settings.ChoPrices, StringComparer.OrdinalIgnoreCase);
-        var res = new Dictionary<string, (long, long, string)>(StringComparer.OrdinalIgnoreCase);
+        List<(string, long, bool, bool)> others;
         lock (_choGate)
         {
             LoadCho();
-            foreach (var g in _cho!.Values.Where(x => !x.Mine && x.Price > 0).GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
-            {
-                var asks = g.Select(x => x.Price).OrderBy(x => x).ToList();
-                long med = asks[asks.Count / 2], floor = (long)Math.Round(med * 0.7);
-                var open = g.Where(x => x.Open).Select(x => x.Price).ToList();
-                if (open.Count > 0) res[g.Key] = (Math.Max(floor, (long)Math.Round(open.Min() * 0.98)), floor, "rao");
-            }
+            others = _cho!.Values.Where(x => !x.Mine && x.Cur == "knb").Select(x => (x.Name, x.Price, x.Open, x.Sold)).ToList();
         }
-        foreach (var (n, p) in manual)
-            if (p > 0 && !res.ContainsKey(n)) res[n] = (p, (long)Math.Round(p * 0.7), "bạn đặt");
-        return res;
+        return ChoPricing.Table(others, manual);
     }
 
     // Acc chính bày bán mỗi 15 phút (đang trong game, ngoài đợt Boss – trang tự kiểm tra). Tắt bán thì vẫn đọc túi 30 phút
@@ -1046,7 +1037,7 @@ public sealed class SessionManager : IAsyncDisposable
             chars = _settings.Accounts.Where(a => !string.IsNullOrEmpty(a.Sect)).Select(a => (object)new { sect = a.Sect, eqt = a.MainEqt }).ToArray();
         }
         if (main.Length == 0 || now - _choSellAt < TimeSpan.FromMinutes(on ? 15 : 30) || now - _choSeenAt > TimeSpan.FromMinutes(20)) return;
-        var prices = ChoPrices().ToDictionary(x => x.Key, x => new { p = x.Value.P, floor = x.Value.Floor });
+        var prices = ChoPrices().ToDictionary(x => x.Key, x => new { p = x.Value.P, floor = x.Value.Floor, src = x.Value.Src });
         foreach (var s in Sessions)
         {
             bool ok = false;
@@ -1076,7 +1067,7 @@ public sealed class SessionManager : IAsyncDisposable
         lock (_choGate)
         {
             LoadCho();
-            var rows = _cho!.Values.Where(x => !x.Mine && x.Price > 0).GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g =>
+            var rows = _cho!.Values.Where(x => !x.Mine && x.Price > 0 && x.Cur == "knb").GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g =>
             {
                 var asks = g.Select(x => x.Price).OrderBy(x => x).ToList();
                 var open = g.Where(x => x.Open).Select(x => x.Price).ToList();
