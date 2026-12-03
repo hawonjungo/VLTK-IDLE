@@ -1245,6 +1245,30 @@ public class AccountControllerTests
     }
 
     [Fact]
+    public void Hoan_tran_match_keeps_the_account_hands_off_and_reports_the_result()
+    {
+        var (ctl, page, cfg) = Make();
+        cfg.Accounts[0].CharName = "Phụ";
+        string St() => JsonSerializer.Serialize(new { t = "status", screen = "game", name = "Phụ", lv = "150", gold = "1 vạn", knb = "5000 🔒1", mode = "farm", modeText = "farm", zone = "Hoa Sơn" });
+        var t = Run(ctl, T0, 30, St());
+        Assert.True(ctl.HtPost(new { op = "vao", id = 7 }));
+        Assert.Equal("vao", page.Sent.Last(m => m.GetProperty("t").GetString() == "ht").GetProperty("arg").GetProperty("op").GetString());
+        var problems = new List<string>();
+        ctl.Problem += (k, _) => problems.Add(k);
+        ctl.SetHtBusy(true, t);
+        int before = page.Sent.Count;
+        t = Run(ctl, t, 1800, St()); // 30 phút đánh trận: không việc nào khác, không báo đứng yên
+        Assert.DoesNotContain(page.Sent.Skip(before), m => m.GetProperty("t").GetString() is not ("ht" or "kiteCfg" or "keepSys"));
+        Assert.DoesNotContain("idle", problems);
+        JsonElement? got = null;
+        ctl.HtResult += m => got = m;
+        ctl.OnPageMessage(JsonSerializer.Serialize(new { t = "htResult", op = "done", r = "ok", thang = true, dot = 36, giay = 1700 }), t);
+        Assert.Equal("done", got?.GetProperty("op").GetString());
+        ctl.SetHtBusy(false, t);
+        Assert.False(ctl.HtBusy);
+    }
+
+    [Fact]
     public void Dashboard_knb_transfer_opens_big_red_packets_first_and_zero_means_all()
     {
         var (ctl, page, cfg) = Make();

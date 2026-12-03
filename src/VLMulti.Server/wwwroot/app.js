@@ -950,6 +950,8 @@ function renderSettings() {
   const gsRedKnb = pick([100, 300, 500, 1000, 2000, 5000], s.gsRedKnbDay ?? 1000, (n) => `${n0(n)} KNB`);
   const gsRedLv = pick([90, 100, 110, 120, 130, 150], s.gsRedBelowLv ?? 120, (n) => `dưới cấp ${n}`);
   const pdOn = box(s.pdOpenOn !== false);
+  const htOn = box(!!s.htOn);
+  const htHour = pick([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 17, 18, 20, 23], s.htHourVn ?? 3, (n) => `${n}:00`);
   const gsGold = pick([0, 500, 1000, 3000, 5000], s.gsGoldKeepVan ?? 1000, vanLabel);
   const hoanOn = box(!!s.hoanOn), hoanTower = box(s.hoanTower !== false), hoanBoss = box(s.hoanBoss !== false);
   const hoanKeep = pick([0, 1000, 2000, 5000, 10000], s.hoanKeepPoints ?? 2000, (n) => `${n0(n)} điểm`);
@@ -1069,6 +1071,11 @@ function renderSettings() {
       section('🎁 Phúc Duyên', [
         check(pdOn, '🎁 Mở Rương Phúc Duyên ×100 và Đại Hồng Bao', 'Acc phụ: đủ 1 000 điểm Phúc Duyên thì mở 100 rương (4% Đại Hồng Bao, 18% Lệnh Bài Dã Tẩu, 10% Rương Ngựa…). Acc chính giữ điểm Phúc Duyên để ép đồ. Mọi acc: có Đại Hồng Bao là mở.'),
       ]),
+      section('🛡 Hoàn Trận', [
+        check(htOn, '🛡 Tự đánh Hoàn Trận đủ lượt mỗi ngày', 'Acc chính tạo phòng, các acc khác vào và sẵn sàng, đủ người (game cần 8) thì bắt đầu. Mỗi acc tự đặt / nâng đệ tử. Trong lúc đánh (~30 phút / trận, 3 trận) các acc tạm dừng việc khác. Không bắt đầu khi sắp tới Boss Hoàng Kim.'),
+        sub(htOn, [grid(['Bắt đầu từ (giờ VN)', htHour])]),
+        h('p', { class: 'dim', text: s.htStatus ? `Gần nhất: ${s.htStatus}` : 'Chưa chạy lần nào kể từ khi khởi động server.' }),
+      ]),
       section('Hành trang', [
         check(sellJunk, '💰 Sắp đầy thì "Bán thừa"', 'Món không khớp ⚙ Nhặt đồ, không khoá.'),
         sub(sellJunk, [grid(['Bán khi còn ≤ ô trống', sellFree])]),
@@ -1076,7 +1083,8 @@ function renderSettings() {
       ]),
       save('Lưu', () => ({ dailyKnb: dailyKnb.checked, buffTtl: buffTtl.checked, buffTtlSpecial: buffTtlSp.checked, buffQht: buffQht.checked,
         autoSellJunk: sellJunk.checked, autoSellFreeSlots: +sellFree.value, jewelSwapOn: jewelOn.checked, rebornOn: rebornOn.checked,
-        gsOn: gsOn.checked, gsRedOn: gsRed.checked, gsRedKnbDay: +gsRedKnb.value, gsRedBelowLv: +gsRedLv.value, pdOpenOn: pdOn.checked, gsGoldKeepVan: +gsGold.value }), 'Đã lưu việc mỗi ngày'),
+        gsOn: gsOn.checked, gsRedOn: gsRed.checked, gsRedKnbDay: +gsRedKnb.value, gsRedBelowLv: +gsRedLv.value, pdOpenOn: pdOn.checked, gsGoldKeepVan: +gsGold.value,
+        htOn: htOn.checked, htHourVn: +htHour.value }), 'Đã lưu việc mỗi ngày'),
     ]],
     ['bang', '🏯 Bang hội', () => [
       section('Cửa hàng bang', [

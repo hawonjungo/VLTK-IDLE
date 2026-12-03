@@ -98,6 +98,7 @@ public sealed class SessionManager : IAsyncDisposable
         c.ChoSeen += OnChoSeen;
         c.ChoSellResult += OnChoSellResult;
         c.KnbTransferred += (to, sent, r) => OnKnbTransferred(acc.Id, to, sent, r);
+        c.HtResult += m => OnHtResult(acc.Id, m);
 
         lock (_gate) _sessions[acc.Id] = session;
         try
@@ -123,6 +124,7 @@ public sealed class SessionManager : IAsyncDisposable
             foreach (var s in sessions) s.Locked(c => c.Tick(now));
             SuperviseHorsesInLand(now);
             SuperviseCho(now);
+            SuperviseHt(now);
 
             if (now - _lastStateSave > SaveStateEvery)
             {
@@ -304,7 +306,7 @@ public sealed class SessionManager : IAsyncDisposable
                     auctionMaxKnb = _settings.AuctionMaxKnb,
                     rebornOn = _settings.RebornOn,
                     hoanOn = _settings.HoanOn, hoanTower = _settings.HoanTower, hoanBoss = _settings.HoanBoss, hoanKeepPoints = _settings.HoanKeepPoints,
-                    gsOn = _settings.GsOn, gsRedOn = _settings.GsRedOn, gsRedKnbDay = _settings.GsRedKnbDay, gsRedBelowLv = _settings.GsRedBelowLv, pdOpenOn = _settings.PdOpenOn, gsGoldKeepVan = _settings.GsGoldKeepVan,
+                    gsOn = _settings.GsOn, gsRedOn = _settings.GsRedOn, gsRedKnbDay = _settings.GsRedKnbDay, gsRedBelowLv = _settings.GsRedBelowLv, pdOpenOn = _settings.PdOpenOn, htOn = _settings.HtOn, htHourVn = _settings.HtHourVn, htStatus = HtStatus, gsGoldKeepVan = _settings.GsGoldKeepVan,
                     guildKnbAmount = _settings.GuildKnbAmount,
                     knbSendOn = _settings.KnbSendOn,
                     knbOpenBig = _settings.KnbOpenBig,
@@ -742,6 +744,8 @@ public sealed class SessionManager : IAsyncDisposable
             if (u.GsRedKnbDay is { } gsk) _settings.GsRedKnbDay = Math.Clamp(gsk, 0, 100000);
             if (u.GsRedBelowLv is { } gsl) _settings.GsRedBelowLv = Math.Clamp(gsl, 0, 200);
             if (u.PdOpenOn is { } pdo) _settings.PdOpenOn = pdo;
+            if (u.HtOn is { } hto) { _settings.HtOn = hto; _htNextTry = DateTime.MinValue; }
+            if (u.HtHourVn is >= 0 and <= 23 and var hth) { _settings.HtHourVn = hth; _htNextTry = DateTime.MinValue; }
             if (u.GsGoldKeepVan is { } gsg) _settings.GsGoldKeepVan = Math.Clamp(gsg, 0, 1000000);
             if (u.GuildKnbAmount is { } gka) _settings.GuildKnbAmount = gka;
             if (u.KnbMainName is { } km) _settings.KnbMainName = km;
@@ -858,6 +862,171 @@ public sealed class SessionManager : IAsyncDisposable
     {
         var now = DateTime.Now;
         foreach (var s in Sessions) s.Locked(c => c.SendKnbAfterHorses(now));
+    }
+
+    // ---------- 🛡 Hoàn Trận: tự đánh đủ lượt mỗi ngày ----------
+    // Từ HtHourVn giờ sáng (VN): mọi acc trong game tạm dừng việc khác (HtBusy); acc chính (KnbMainName) rời phòng cũ, tạo
+    // phòng, các acc khác vào + sẵn sàng, đủ người thì acc chính bắt đầu; trang mỗi acc tự đánh (agent.js htTick) và báo kết quả.
+    // Lặp tới khi mọi acc hết lượt (tối đa 3 trận / lần chạy). Không bắt đầu trận nếu 35 phút tới có đợt Boss Hoàng Kim. Lỗi
+    // (không đủ người, không tạo / bắt đầu được…) → thử lại sau 30 phút, quá 3 lần trong ngày thì thôi tới hôm sau.
+    private DateOnly _htDay;
+    private DateTime _htNextTry;
+    private int _htFails;
+    private DateOnly _htFailDay;
+    private Task? _htTask;
+    private readonly DateTime _htBootAt = DateTime.Now; // vừa khởi động: chờ các acc vào game hết đã
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _htWait = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, bool Win, int Dot)> _htDone = new();
+    public string HtStatus { get; private set; } = "";
+    private static readonly TimeSpan HtMatchMax = TimeSpan.FromMinutes(40);
+
+    private void SuperviseHt(DateTime now)
+    {
+        bool on; int hour; string main;
+        lock (_gate) { on = _settings.HtOn; hour = _settings.HtHourVn; main = _settings.KnbMainName; }
+        if (!on || _htTask is { IsCompleted: false } || now < _htNextTry || _gameDown || now - _htBootAt < TimeSpan.FromMinutes(5)) return;
+        var vn = now.ToUniversalTime().AddHours(7);
+        var today = DateOnly.FromDateTime(vn);
+        if (_htDay == today || vn.Hour < hour) return;
+        if (_htFailDay != today) { _htFailDay = today; _htFails = 0; }
+        var ps = InGameForHt();
+        // Chủ phòng: acc chính (KnbMainName); chưa chọn acc chính thì acc đầu tiên
+        var host = main.Length > 0 ? ps.FirstOrDefault(s => s.Account.CharName == main) : ps.FirstOrDefault();
+        if (host is null) return;
+        _htNextTry = now + TimeSpan.FromMinutes(30);
+        _htTask = Task.Run(() => HtRunAsync(host, ps, today));
+    }
+
+    private List<GameSession> InGameForHt() => Sessions.Where(s =>
+    {
+        bool ok = false;
+        s.Locked(c => ok = c.Screen == "game" && !c.Away && !c.Maintenance && !c.GameDown && !string.IsNullOrEmpty(c.Account.CharName));
+        return ok;
+    }).ToList();
+
+    private void OnHtResult(string accId, JsonElement m)
+    {
+        var op = m.TryGetProperty("op", out var ov) ? ov.GetString() ?? "" : "";
+        if (op == "done")
+        {
+            _htDone[accId] = (DateTime.Now, m.TryGetProperty("thang", out var t) && t.ValueKind == JsonValueKind.True, m.TryGetProperty("dot", out var d) && d.TryGetInt32(out var dd) ? dd : 0);
+            return;
+        }
+        if (_htWait.TryRemove(accId + ":" + op, out var tcs)) tcs.TrySetResult(m);
+    }
+
+    private async Task<JsonElement?> HtAsk(GameSession s, string op, object arg, int seconds = 20)
+    {
+        var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _htWait[s.Account.Id + ":" + op] = tcs;
+        bool posted = false;
+        s.Locked(c => posted = c.HtPost(arg));
+        if (!posted) { _htWait.TryRemove(s.Account.Id + ":" + op, out _); return null; }
+        var done = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(seconds))).ConfigureAwait(false);
+        _htWait.TryRemove(s.Account.Id + ":" + op, out _);
+        return done == tcs.Task ? tcs.Task.Result : null;
+    }
+
+    private static bool HtOk(JsonElement? m) => m is { } x && x.TryGetProperty("r", out var r) && r.GetString() == "ok";
+    private static (int Used, int Max)? HtLuot(JsonElement x) =>
+        x.TryGetProperty("luot", out var l) && l.ValueKind == JsonValueKind.Array && l.GetArrayLength() >= 2 && l[0].TryGetInt32(out var u) && l[1].TryGetInt32(out var mx) ? (u, mx) : null;
+    private static string HtPhongTt(JsonElement x) => x.TryGetProperty("phong", out var p) && p.ValueKind == JsonValueKind.Object && p.TryGetProperty("tt", out var t) ? t.GetString() ?? "" : "";
+    private static string HtErrText(JsonElement? m) => m is { } x && x.TryGetProperty("r", out var r) ? r.GetString() ?? "" : "không trả lời";
+
+    private void HtSay(string text)
+    {
+        HtStatus = $"{DateTime.Now:HH:mm} {text}";
+        Log.Write("ht: " + text);
+    }
+
+    private static bool BossSoon(DateTime now)
+    {
+        var utc = now.ToUniversalTime();
+        for (int m = 0; m <= 35; m += 5) if (BossHkSchedule.IsActive(utc.AddMinutes(m))) return true;
+        return false;
+    }
+
+    private async Task HtRunAsync(GameSession host, List<GameSession> ps, DateOnly today)
+    {
+        bool fail = false;
+        try
+        {
+            for (int round = 1; round <= 3; round++)
+            {
+                if (BossSoon(DateTime.Now)) { HtSay("sắp tới Boss Hoàng Kim – để sau"); return; }
+                var xs = new Dictionary<GameSession, JsonElement>();
+                foreach (var s in ps) if (await HtAsk(s, "xem", new { op = "xem" }).ConfigureAwait(false) is { } x && HtOk(x)) xs[s] = x;
+                if (!xs.TryGetValue(host, out var hx)) { HtSay($"{host.Account.CharName} không đọc được Hoàn Trận"); fail = true; return; }
+                if (hx.TryGetProperty("bat", out var bat) && bat.ValueKind == JsonValueKind.False) { HtSay("Hoàn Trận đang đóng"); _htDay = today; return; }
+                int canDu = hx.TryGetProperty("canDu", out var cd) && cd.TryGetInt32(out var cdv) && cdv > 0 ? cdv : 8;
+                int left = xs.Values.Count(x => HtLuot(x) is { } l && l.Used < l.Max);
+                if (left == 0) { HtSay("mọi acc đã đánh đủ lượt hôm nay"); _htDay = today; return; }
+                ps = ps.Where(xs.ContainsKey).ToList();
+                if (ps.Count < canDu) { HtSay($"cần {canDu} acc trong game, đang có {ps.Count}"); fail = true; return; }
+                bool running = xs.Values.Any(x => HtPhongTt(x) == "chay");
+                foreach (var s in ps) s.Locked(c => c.SetHtBusy(true, DateTime.Now));
+                var start = DateTime.Now;
+                if (!running)
+                {
+                    foreach (var (s, x) in xs) if (HtPhongTt(x) is { Length: > 0 }) await HtAsk(s, "roi", new { op = "roi" }, 15).ConfigureAwait(false);
+                    var tao = await HtAsk(host, "tao", new { op = "tao" }).ConfigureAwait(false);
+                    if (!HtOk(tao) || !tao!.Value.TryGetProperty("id", out var id) || id.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    { HtSay($"không tạo được phòng ({HtErrText(tao)})"); fail = true; return; }
+                    var guests = ps.Where(s => s != host).ToList();
+                    foreach (var g in guests)
+                    {
+                        var r = await HtAsk(g, "vao", new { op = "vao", id }).ConfigureAwait(false);
+                        if (!HtOk(r)) Log.Write($"ht: {g.Account.Id} vào phòng: {HtErrText(r)}");
+                        if (HtErrText(r).Contains("chung mạng"))
+                        {
+                            // Game giới hạn người chung mạng mỗi phòng: không lập được phòng toàn acc mình → thôi tới hôm sau
+                            HtSay("game chỉ cho 2 người chung mạng mỗi phòng – không lập được phòng toàn acc của bạn");
+                            foreach (var s in ps) await HtAsk(s, "roi", new { op = "roi" }, 10).ConfigureAwait(false);
+                            _htDay = today;
+                            return;
+                        }
+                        await Task.Delay(500).ConfigureAwait(false);
+                    }
+                    bool ready = false;
+                    for (int i = 0; i < 40 && !ready; i++)
+                    {
+                        await Task.Delay(3000).ConfigureAwait(false);
+                        var px = await HtAsk(host, "xem", new { op = "xem" }).ConfigureAwait(false);
+                        if (px is { } p && p.TryGetProperty("phong", out var ph) && ph.ValueKind == JsonValueKind.Object)
+                        {
+                            int n = ph.GetProperty("n").GetInt32(), ss = ph.GetProperty("ss").GetInt32();
+                            HtSay($"trận {round}: phòng {n}/{canDu}, sẵn sàng {ss}/{n - 1}");
+                            ready = n >= Math.Min(canDu, ps.Count) && n >= canDu && ss >= n - 1;
+                        }
+                        if (!ready && i % 10 == 9) foreach (var g in guests) await HtAsk(g, "ss", new { op = "ss" }, 10).ConfigureAwait(false);
+                    }
+                    if (!ready) { HtSay($"trận {round}: không đủ người sẵn sàng"); foreach (var s in ps) await HtAsk(s, "roi", new { op = "roi" }, 10).ConfigureAwait(false); fail = true; return; }
+                    var bd = await HtAsk(host, "bd", new { op = "bd" }).ConfigureAwait(false);
+                    if (!HtOk(bd)) { HtSay($"trận {round}: không bắt đầu được ({HtErrText(bd)})"); foreach (var s in ps) await HtAsk(s, "roi", new { op = "roi" }, 10).ConfigureAwait(false); fail = true; return; }
+                }
+                HtSay($"trận {round}: đang đánh");
+                // Chờ kết quả của mọi acc; mỗi phút nhắc "play" (trang tải lại giữa trận thì tự đánh tiếp)
+                while (DateTime.Now - start < HtMatchMax)
+                {
+                    foreach (var s in ps.Where(s => !(_htDone.TryGetValue(s.Account.Id, out var d) && d.At >= start)))
+                        await HtAsk(s, "play", new { op = "play" }, 5).ConfigureAwait(false);
+                    if (ps.All(s => _htDone.TryGetValue(s.Account.Id, out var d) && d.At >= start)) break;
+                    if (_htDone.TryGetValue(host.Account.Id, out var hd) && hd.At >= start && DateTime.Now - hd.At > TimeSpan.FromMinutes(1)) break;
+                    await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+                }
+                var res = ps.Select(s => _htDone.TryGetValue(s.Account.Id, out var d) && d.At >= start ? d : default).FirstOrDefault(d => d.At != default);
+                if (res.At == default) { HtSay($"trận {round}: quá {HtMatchMax.TotalMinutes:0} phút chưa có kết quả"); fail = true; return; }
+                HtSay($"trận {round}: {(res.Win ? "thắng" : $"thua ở đợt {res.Dot}")} ({(DateTime.Now - start).TotalMinutes:0} phút)");
+                await Task.Delay(TimeSpan.FromSeconds(12)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) { HtSay("lỗi: " + ex.Message); fail = true; }
+        finally
+        {
+            foreach (var s in ps) s.Locked(c => c.SetHtBusy(false, DateTime.Now));
+            if (fail && ++_htFails >= 3) { _htDay = today; HtSay(HtStatus.Length > 6 ? HtStatus[6..] + " – thôi tới hôm sau" : "thôi tới hôm sau"); }
+            else if (!fail) _htNextTry = DateTime.Now + TimeSpan.FromMinutes(2); // còn lượt (vd. vừa chạy 3 trận) → kiểm tra lại
+        }
     }
 
     // ---------- 🏪 Chợ: giá Đồ phổ + acc chính tự bày bán ----------
@@ -1043,7 +1212,7 @@ public sealed class SessionManager : IAsyncDisposable
             bool ok = false;
             s.Locked(c =>
             {
-                if (c.Account.CharName != main || c.Screen != "game" || c.Away) return;
+                if (c.Account.CharName != main || c.Screen != "game" || c.Away || c.HtBusy) return;
                 c.PostRaw(new { t = "choSell", arg = new { prices, chars, maxMine = 8, sell = on } });
                 ok = true;
             });
@@ -1251,4 +1420,4 @@ public sealed record SettingsUpdate(
     bool? GuildLandOn = null, bool? AuctionOn = null, int? AuctionMaxKnb = null, bool? RebornOn = null,
     bool? HoanOn = null, bool? HoanTower = null, bool? HoanBoss = null, int? HoanKeepPoints = null,
     bool? GsOn = null, bool? GsRedOn = null, int? GsRedKnbDay = null, int? GsGoldKeepVan = null,
-    int? GsRedBelowLv = null, bool? PdOpenOn = null);
+    int? GsRedBelowLv = null, bool? PdOpenOn = null, bool? HtOn = null, int? HtHourVn = null);

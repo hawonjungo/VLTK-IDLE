@@ -3454,6 +3454,8 @@
       lockInnateFlow().then((res) => post({ t: 'lockInnateResult', ...res }), (err) => post({ t: 'lockInnateResult', r: 'error: ' + err.message }));
     } else if (m.t === 'sellJunk') {
       sellJunkFlow().then((res) => post({ t: 'sellJunkResult', ...res }), (err) => post({ t: 'sellJunkResult', r: 'error: ' + err.message }));
+    } else if (m.t === 'ht') {
+      htOp(m.arg || {}).then((res) => post({ t: 'htResult', ...res }), (err) => post({ t: 'htResult', op: (m.arg || {}).op, r: 'error: ' + err.message }));
     } else if (m.t === 'pd') {
       pdFlow(m.arg || {}).then((res) => post({ t: 'pdResult', ...res }), (err) => post({ t: 'pdResult', r: 'error: ' + err.message }));
     } else if (m.t === 'tbkToken') {
@@ -4243,6 +4245,97 @@
       const l = x && x.luot;
       quests.ht = Array.isArray(l) ? `${l[0]}/${l[1]}` + (x.phong && x.phong.tt === 'chay' ? ' · đang đánh' : '') : (x && x.bat === false ? 'đóng' : '');
     }, () => { htAt = Date.now() - 13 * 60e3; }); // lỗi: 2 phút nữa thử lại
+  };
+  // 🛡 Hoàn Trận tự chơi. Máy chủ điều phối (SessionManager.SuperviseHt): acc chính tạo phòng (ht.tao), các acc khác vào
+  // (ht.vao) và sẵn sàng (ht.ss), acc chính bắt đầu (ht.bd). Trận chạy kiểu lockstep: trang tự tính trận bằng tran.js / core.js
+  // của game, app chỉ gửi lệnh đặt / nâng đệ tử (ht.l) – 1 lệnh mỗi 1,5 giây như nút trong game. Bảng trận được ẩn (game vẫn
+  // tính trận ở nền) cho đỡ tốn máy. Chiến thuật "cụm quanh buff": Cái Bang buff trước, 3 đệ tử đánh (Võ Đang / Nga My / Thúy
+  // Yên…) quanh nó, Ngũ Độc buff, rồi thêm đệ tử đánh; nâng buff tới mốc (Cái Bang 11, Ngũ Độc 7) khi đã có 4 đệ tử đánh, rồi
+  // nâng đệ tử thấp nhất trước. Thử trên bản giả lập core.js: thắng 10/10 (8 hoặc 7 người, lệnh chậm 3 giây, 1 người rớt mạng).
+  const htCall = (name, a) => (typeof window.H5.cmd === 'function' ? window.H5.cmd(name, a || {}) : window.H5.call(name, a || {}));
+  const htErr = (e) => String((e && (e.msg || e.message)) || e).slice(0, 80);
+  const htAuto = { on: false, sent: 0, hid: 0, done: '', sp: null, spKey: '', n: 0, err: '' };
+  const HT_D3 = [20, 14, 12], htRep = (a, n) => Array.from({ length: n }, (_, i) => a[i % a.length]);
+  const HT_ORDER = [16, ...htRep(HT_D3, 3), 8, ...htRep(HT_D3, 9)], HT_GOALS = { 16: 11, 8: 7 };
+  const htSpots = (c, o) => {
+    const T = 128, p = c.SL[o].pos, bi = Math.floor((p.x - 64) / T), bj = Math.floor((p.y - 64) / T), cho = [];
+    for (let dj = -7; dj <= 7; dj++) for (let di = -7; di <= 7; di++) {
+      const i = bi + di, j = bj + dj; let ke = 0;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (c.laDuong(i + a, j + b)) ke = 1;
+      cho.push([Math.abs(di) + Math.abs(dj) + (ke ? 0 : 6), i, j]);
+    }
+    return cho.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  };
+  const htNext = (c, K, o, sp) => {
+    const vi = K.vi[o], mine = K.thap.filter((t) => t.o === o), n = mine.length, buff = (t) => !!c.PH[t.p].buff;
+    if (mine.filter((t) => !buff(t)).length >= 4) for (const t of mine) { const g = HT_GOALS[t.p]; if (g && t.lv < g && vi >= c.giaLen(t.lv)) return { k: 'len', i: t.i, j: t.j }; }
+    if (n < HT_ORDER.length) {
+      const p = HT_ORDER[n], P = c.PH[p];
+      const free = sp.filter(([, i, j]) => (P.bay ? c.laDuong(i, j) : c.coXay(i, j)) && !K.thap.some((t) => t.i === i && t.j === j));
+      const anchor = mine.find(buff);
+      let pick = free[0];
+      if (anchor && !P.buff) pick = free.slice().sort((a, b) => (Math.hypot(a[1] - anchor.i, a[2] - anchor.j) + a[0] * 0.15) - (Math.hypot(b[1] - anchor.i, b[2] - anchor.j) + b[0] * 0.15))[0];
+      if (pick && vi >= c.GIA0) return { k: 'dat', p, i: pick[1], j: pick[2] };
+      if (vi < c.GIA0 * 2) return null;
+    }
+    for (const t of mine.filter((x) => x.lv < c.MAXLV && !buff(x)).sort((a, b) => a.lv - b.lv || a.i - b.i || a.j - b.j)) if (vi >= c.giaLen(t.lv)) return { k: 'len', i: t.i, j: t.j };
+    for (const t of mine.filter((x) => x.lv < c.MAXLV && buff(x)).sort((a, b) => a.lv - b.lv)) if (vi >= c.giaLen(t.lv)) return { k: 'len', i: t.i, j: t.j };
+    return null;
+  };
+  const htTick = () => {
+    const H = window.__HT;
+    if (!htAuto.on || !H) return;
+    const S = H.S(), K = H.K(), now = Date.now();
+    if (S && K && !K.xong) {
+      if (H.G.mo && now - htAuto.hid > 5000 && typeof window.HTAn === 'function') { htAuto.hid = now; window.HTAn(); } // ẩn bảng trận, trận vẫn tính ở nền
+      if (S.pha !== 'song' || now - htAuto.sent < 1500) return;
+      const c = S.c, key = S.id + ':' + S.seed + ':' + S.o;
+      if (htAuto.spKey !== key) { htAuto.spKey = key; htAuto.sp = htSpots(c, S.o); }
+      const cmd = htNext(c, K, S.o, htAuto.sp);
+      if (!cmd) return;
+      htAuto.sent = now; htAuto.n++;
+      htCall('ht.l', cmd).catch((e) => { htAuto.err = htErr(e); });
+      return;
+    }
+    // Kết quả chính thức của máy chủ (ht.kq): báo về rồi đóng màn kết quả
+    const kq = H.G.kq, k = kq ? `${kq.phong || 0}:${kq.seed || 0}:${kq.giay || 0}` : '';
+    if (kq && htAuto.done !== k) {
+      htAuto.done = k; htAuto.on = false; htAt = 0;
+      post({ t: 'htResult', op: 'done', r: 'ok', thang: !!kq.thang, dot: kq.dot | 0, giay: kq.giay | 0, lenh: htAuto.n, err: htAuto.err });
+      htAuto.n = 0; htAuto.err = '';
+      setTimeout(() => { try { document.querySelector('#htThe [data-b="ve"]')?.click(); if (typeof window.HTAn === 'function') window.HTAn(); } catch (_) {} }, 8000);
+    }
+  };
+  setInterval(() => { try { htTick(); } catch (e) { htAuto.err = 'tick: ' + htErr(e); } }, 500);
+  const htOp = async (arg) => {
+    const res = { op: arg.op, r: 'ok' };
+    try {
+      if (!window.H5 || typeof window.H5.call !== 'function') return { ...res, r: 'no-h5' };
+      if (arg.op === 'xem') {
+        const x = await window.H5.call('ht.xem', {});
+        const p = x && x.phong, ng = (p && p.nguoi) || [];
+        Object.assign(res, { bat: !!(x && x.bat), luot: (x && x.luot) || null, canDu: +(x && x.canDu) || 8 });
+        if (Array.isArray(res.luot)) quests.ht = `${res.luot[0]}/${res.luot[1]}` + (p && p.tt === 'chay' ? ' · đang đánh' : '');
+        if (p) res.phong = { id: p.id, tt: p.tt, chu: String(p.chu), n: ng.length, ss: ng.filter((m) => m.ss).length };
+      } else if (arg.op === 'tao') {
+        const r = await htCall('ht.tao'); res.id = r && r.id;
+      } else if (arg.op === 'vao') {
+        await htCall('ht.vao', { id: arg.id }); await sleep(800); await htCall('ht.ss', { on: 1 });
+      } else if (arg.op === 'ss') {
+        await htCall('ht.ss', { on: 1 });
+      } else if (arg.op === 'bd') {
+        await htCall('ht.bd');
+      } else if (arg.op === 'roi') {
+        await htCall('ht.roi');
+      }
+      if (arg.op === 'roi') htAuto.on = false;
+      if (['tao', 'vao', 'bd', 'play'].includes(arg.op)) {
+        htAuto.on = true;
+        if (typeof window.H5.htTai === 'function') window.H5.htTai().catch(() => {});
+        if (arg.op === 'play') Object.assign(res, { tran: !!(window.__HT && window.__HT.S()), lenh: htAuto.n, err: htAuto.err });
+      }
+    } catch (e) { res.r = 'err: ' + htErr(e); }
+    return res;
   };
   const report = () => {
     try { if (screenOf() === 'game') htPeek(); } catch (_) {}

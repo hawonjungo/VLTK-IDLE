@@ -556,6 +556,14 @@ public sealed class AccountController
                 case "gsResult":
                     OnGsResult(m, now);
                     break;
+                case "htResult":
+                    if (Str(m, "op") != "xem" && Str(m, "op") != "play" || !Str(m, "r").StartsWith("ok"))
+                        Log.Write($"[{Account.Id}] ht {Str(m, "op")}: {Str(m, "r")}{(Str(m, "op") == "done" ? $" thang={Raw(m, "thang")} dot={Raw(m, "dot")} giay={Raw(m, "giay")} lenh={Raw(m, "lenh")} err={Str(m, "err")}" : "")}");
+                    if (Str(m, "op") == "done")
+                        Note(now, m.TryGetProperty("thang", out var tv) && tv.ValueKind == JsonValueKind.True
+                            ? $"🛡 Hoàn Trận: thủ thành thành công ({Raw(m, "giay")} giây)" : $"🛡 Hoàn Trận: trận vỡ ở đợt {Raw(m, "dot")}", StatusLevel.Ok);
+                    HtResult?.Invoke(m.Clone());
+                    break;
                 case "pdResult":
                     OnPdResult(m, now);
                     break;
@@ -1281,6 +1289,13 @@ public sealed class AccountController
                 _pendingAutoMode = null; // lệnh vào tháp trước đợt: game đã đổi chế độ trong đợt, không coi là "không cho vào"
             }
         }
+        if (HtBusy)
+        {
+            _stepWatch = null;
+            Stats.MarkProgress(now); // đang đánh Hoàn Trận: không tính là đứng yên
+            SuperviseRecovery(now);
+            return;
+        }
         if (handsOff)
         {
             // 03/12: đấu giá Đồ phổ bang chỉ là lệnh gửi máy chủ (không mở bảng) → vẫn theo dõi lúc đánh boss. Trước đây acc chính
@@ -1922,6 +1937,23 @@ public sealed class AccountController
     public int TbkLeft { get; private set; } = -1;   // 🏛 phút Thiên Bảo Khố còn lại hôm nay (-1 = chưa đọc được)
     public string TbkChest { get; private set; } = "";
     public string HoanTran { get; private set; } = "";  // 🛡 Hoàn Trận: lượt đã đánh hôm nay / tối đa, ví dụ "1/3"
+
+    // 🛡 Hoàn Trận tự chơi: máy chủ điều phối (SessionManager.SuperviseHt). Trong lúc HtBusy acc đứng yên (không đổi chế độ,
+    // vào tháp, đi săn…) – trang tự đánh trận; chỉ giữ phần tự hồi phục.
+    public bool HtBusy { get; private set; }
+    public event Action<JsonElement>? HtResult;
+    public void SetHtBusy(bool on, DateTime now)
+    {
+        if (HtBusy == on) return;
+        HtBusy = on;
+        Note(now, on ? "🛡 Hoàn Trận: tạm dừng việc khác để đánh trận" : "🛡 Xong Hoàn Trận: chạy lại bình thường", StatusLevel.Ok);
+    }
+    public bool HtPost(object arg)
+    {
+        if (Screen != "game" || Away) return false;
+        Post(new { t = "ht", arg });
+        return true;
+    }
     public bool TbkBoss { get; private set; }         // Boss Hoàng Kim Thiên Bảo đang chờ (hết phút vẫn vào hạ được)
     public int TbkTok { get; private set; }           // Tín vật Thiên Bảo Khố đang có
     public int TbkTokUsed { get; private set; }
