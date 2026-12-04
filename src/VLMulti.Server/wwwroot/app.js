@@ -1073,7 +1073,7 @@ function renderSettings() {
         check(pdOn, '🎁 Mở Rương Phúc Duyên ×100 và Đại Hồng Bao', 'Acc phụ: đủ 1 000 điểm Phúc Duyên thì mở 100 rương (4% Đại Hồng Bao, 18% Lệnh Bài Dã Tẩu, 10% Rương Ngựa…). Acc chính giữ điểm Phúc Duyên để ép đồ. Mọi acc: có Đại Hồng Bao là mở.'),
       ]),
       section('🛡 Hoàn Trận', [
-        check(htOn, '🛡 Tự đánh Hoàn Trận đủ lượt mỗi ngày (thắng 1 000 KNB khóa)', 'Game chỉ cho 2 người chung mạng mỗi phòng → acc đi theo cặp: vào phòng người khác còn đủ 2 chỗ, không có thì tạo phòng và rao lên kênh Thế giới, đủ 8 người thì bắt đầu. Mỗi acc tự đặt / nâng đệ tử. Chỉ trong khung giờ dưới đây, không bắt đầu khi 35 phút tới có Boss Hoàng Kim, chỉ acc đang rảnh (không đi thuyền / Boss tuần / săn / Lãnh địa). Lúc chờ phòng và đánh (~30 phút / trận) 2 acc của cặp tạm dừng việc khác.'),
+        check(htOn, '🛡 Tự đánh Hoàn Trận đủ lượt mỗi ngày (thắng 1 000 KNB khóa)', 'Game chỉ cho 2 người chung mạng mỗi phòng → mỗi phòng tối đa 2 acc của bạn. Từng acc vào phòng đang chờ còn chỗ (đông người trước, kể cả phòng chỉ còn 1 chỗ), không có thì tạo phòng và rao lên kênh Thế giới, đủ 8 người thì bắt đầu. Mỗi acc tự đặt / nâng đệ tử. Chỉ trong khung giờ dưới đây, không bắt đầu khi 35 phút tới có Boss Hoàng Kim, chỉ acc đang rảnh (không đi thuyền / Boss tuần / săn / Lãnh địa). Lúc chờ phòng và đánh (~30 phút / trận) acc đó tạm dừng việc khác.'),
         sub(htOn, [grid(['Từ (giờ VN)', htHour], ['Tới', htTo])]),
         h('p', { class: 'dim', text: s.htStatus ? `Gần nhất: ${s.htStatus}` : 'Chưa chạy lần nào kể từ khi khởi động server.' }),
       ]),

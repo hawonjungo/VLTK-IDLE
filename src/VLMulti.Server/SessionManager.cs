@@ -865,19 +865,18 @@ public sealed class SessionManager : IAsyncDisposable
         foreach (var s in Sessions) s.Locked(c => c.SendKnbAfterHorses(now));
     }
 
-    // ---------- 🛡 Hoàn Trận: tự đánh đủ lượt mỗi ngày, theo cặp ----------
-    // Game chỉ cho tối đa 2 người chung mạng (cùng IP) mỗi phòng → các acc trong game chia cặp (acc chính đi đầu). Mỗi cặp:
-    // vào phòng người khác đang chờ còn đủ 2 chỗ (đông người nhất trước); không có thì acc đầu cặp tạo phòng, acc kia vào, rao
-    // lên kênh Thế giới mỗi ~65 giây, đủ người + mọi người sẵn sàng thì bắt đầu. Chờ quá 15 phút → rời phòng, thử lại. Trang mỗi
-    // acc tự đánh (agent.js htTick) và báo kết quả. Chỉ bắt đầu trong khung HtHourVn–HtToVn giờ VN, không khi 35 phút tới có
-    // Boss Hoàng Kim, chỉ acc đang rảnh (HtFree). Trong lúc chờ / đánh, 2 acc của cặp tạm dừng việc khác (HtBusy).
+    // ---------- 🛡 Hoàn Trận: tự đánh đủ lượt mỗi ngày ----------
+    // Game chỉ cho tối đa 2 người chung mạng (cùng IP) mỗi phòng → mỗi phòng tối đa 2 acc của mình. Từng acc (acc chính đi đầu,
+    // các acc sau cách 15 giây): vào phòng đang chờ còn chỗ (đông người nhất trước, kể cả phòng 7/8 chỉ còn 1 chỗ); không có thì
+    // tạo phòng, rao lên kênh Thế giới mỗi ~65 giây, đủ người + mọi người sẵn sàng thì bắt đầu. Chờ quá 15 phút → rời phòng, thử
+    // lại. Trang mỗi acc tự đánh (agent.js htTick) và báo kết quả. Chỉ bắt đầu trong khung HtHourVn–HtToVn giờ VN, không khi 35
+    // phút tới có Boss Hoàng Kim, chỉ acc đang rảnh (HtFree). Trong lúc chờ / đánh, acc đó tạm dừng việc khác (HtBusy).
     private DateOnly _htDay;
     private DateTime _htNextTry;
     private Task? _htTask;
     private readonly DateTime _htBootAt = DateTime.Now; // vừa khởi động: chờ các acc vào game hết đã
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _htWait = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, bool Win, int Dot)> _htDone = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _htRooms = new(); // phòng một cặp của mình đang vào
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> _htPairStatus = new();
     public string HtStatus => string.Join(" · ", _htPairStatus.OrderBy(x => x.Key).Select(x => x.Value));
     private static readonly TimeSpan HtMatchMax = TimeSpan.FromMinutes(40), HtLobbyMax = TimeSpan.FromMinutes(15);
@@ -904,12 +903,11 @@ public sealed class SessionManager : IAsyncDisposable
             return ok;
         }).OrderBy(s => s.Account.CharName == main ? 0 : 1).ToList();
         if (ps.Count == 0) return;
-        var pairs = ps.Chunk(2).Select(p => p.ToList()).ToList();
         _htNextTry = now + TimeSpan.FromMinutes(10);
         _htPairStatus.Clear();
         _htTask = Task.Run(async () =>
         {
-            var res = await Task.WhenAll(pairs.Select((p, i) => HtPairAsync(p, i))).ConfigureAwait(false);
+            var res = await Task.WhenAll(ps.Select((p, i) => HtAccAsync(p, i))).ConfigureAwait(false);
             if (res.All(r => r)) { _htDay = today; Log.Write("ht: mọi acc đã đánh đủ lượt hôm nay"); }
         });
     }
@@ -952,94 +950,107 @@ public sealed class SessionManager : IAsyncDisposable
         return false;
     }
 
-    // Một cặp đánh tới hết lượt / hết khung giờ. Trả về true khi cả cặp đã hết lượt hôm nay.
-    private async Task<bool> HtPairAsync(List<GameSession> pair, int idx)
+    // Một acc đánh tới hết lượt / hết khung giờ. Trả về true khi acc đã hết lượt hôm nay.
+    // Chọn phòng: phòng đang chờ còn chỗ mà chưa có đủ 2 acc của mình (đông người nhất trước – phòng 7/8 chỉ cần 1 người là
+    // bắt đầu được, kể cả phòng một acc của mình vừa tạo); không có thì tự tạo phòng và rao lên kênh Thế giới.
+    private readonly object _htRoomGate = new();
+    private readonly Dictionary<string, int> _htOurs = new(); // phòng → số acc của mình đang ở / đang vào
+
+    private bool HtTakeSlot(string id)
     {
-        var lead = pair[0];
-        var mate = pair.Count > 1 ? pair[1] : null;
-        string names = string.Join(" + ", pair.Select(s => s.Account.CharName));
-        void Say(string text) { _htPairStatus[idx] = $"{DateTime.Now:HH:mm} {names}: {text}"; Log.Write($"ht [{string.Join("+", pair.Select(s => s.Account.Id))}]: {text}"); }
-        void Busy(bool on) { foreach (var s in pair) s.Locked(c => c.SetHtBusy(on, DateTime.Now)); }
-        async Task LeaveAll() { foreach (var s in pair) await HtAsk(s, "roi", new { op = "roi" }, 10).ConfigureAwait(false); }
-        await Task.Delay(TimeSpan.FromSeconds(idx * 20)).ConfigureAwait(false); // các cặp không cùng lúc chọn một phòng
+        lock (_htRoomGate)
+        {
+            _htOurs.TryGetValue(id, out var n);
+            if (n >= 2) return false;
+            _htOurs[id] = n + 1;
+            return true;
+        }
+    }
+
+    private void HtFreeSlot(string id)
+    {
+        if (id.Length == 0) return;
+        lock (_htRoomGate)
+            if (_htOurs.TryGetValue(id, out var n)) { if (n <= 1) _htOurs.Remove(id); else _htOurs[id] = n - 1; }
+    }
+
+    private async Task<bool> HtAccAsync(GameSession me, int idx)
+    {
+        string name = me.Account.CharName ?? me.Account.Id;
+        void Say(string text) { _htPairStatus[idx] = $"{DateTime.Now:HH:mm} {name}: {text}"; Log.Write($"ht [{me.Account.Id}]: {text}"); }
+        void Busy(bool on) => me.Locked(c => c.SetHtBusy(on, DateTime.Now));
+        async Task Leave() => await HtAsk(me, "roi", new { op = "roi" }, 10).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(idx * 15)).ConfigureAwait(false); // lần lượt: acc sau thấy phòng acc trước vừa tạo
         int wins = 0, played = 0;
+        string roomId = "";
         try
         {
             for (int attempt = 0; attempt < 12; attempt++)
             {
                 if (!HtWindow(DateTime.Now)) { Say(played > 0 ? $"đánh {played} trận (thắng {wins}) – hết khung giờ, để sau" : "hết khung giờ / sắp Boss – để sau"); return false; }
-                var lx = await HtAsk(lead, "xem", new { op = "xem" }).ConfigureAwait(false);
-                var mx = mate is null ? null : await HtAsk(mate, "xem", new { op = "xem" }).ConfigureAwait(false);
-                if (!HtOk(lx) || mate is not null && !HtOk(mx)) { Say("không đọc được Hoàn Trận – để sau"); return false; }
-                if (lx!.Value.TryGetProperty("bat", out var bat) && bat.ValueKind == JsonValueKind.False) { Say("Hoàn Trận đang đóng"); return false; }
-                if (!HtHasLuot(lx) && !(mate is not null && HtHasLuot(mx))) { Say(played > 0 ? $"xong: {played} trận, thắng {wins}" : "đã đủ lượt hôm nay"); return true; }
-                int canDu = HtI(lx, "canDu") is > 0 and var cd ? cd : 8;
+                var x = await HtAsk(me, "xem", new { op = "xem" }).ConfigureAwait(false);
+                if (!HtOk(x)) { Say("không đọc được Hoàn Trận – để sau"); return false; }
+                if (x!.Value.TryGetProperty("bat", out var bat) && bat.ValueKind == JsonValueKind.False) { Say("Hoàn Trận đang đóng"); return false; }
+                if (!HtHasLuot(x)) { Say(played > 0 ? $"xong: {played} trận, thắng {wins}" : "đã đủ lượt hôm nay"); return true; }
+                int canDu = HtI(x, "canDu") is > 0 and var cd ? cd : 8;
                 Busy(true);
                 var start = DateTime.Now;
-                bool running = HtS(HtPhong(lx), "tt") == "chay" || HtS(HtPhong(mx), "tt") == "chay";
-                string roomId = "";
+                bool running = HtS(HtPhong(x), "tt") == "chay";
                 if (!running)
                 {
-                    if (HtPhong(lx) is not null || HtPhong(mx) is not null) await LeaveAll().ConfigureAwait(false);
-                    // 1. Vào phòng người khác còn đủ chỗ cho cả cặp
+                    if (HtPhong(x) is not null) await Leave().ConfigureAwait(false);
                     bool host = false;
-                    var rooms = lx.Value.TryGetProperty("ds", out var ds) && ds.ValueKind == JsonValueKind.Array ? ds.EnumerateArray().ToList() : new();
-                    foreach (var r in rooms.Where(r => HtI(r, "max") - HtI(r, "n") >= pair.Count && HtI(r, "n") > 0).OrderByDescending(r => HtI(r, "n")))
+                    // 1. Phòng đang chờ còn chỗ (của người khác hoặc acc mình vừa tạo)
+                    var rooms = x.Value.TryGetProperty("ds", out var ds) && ds.ValueKind == JsonValueKind.Array ? ds.EnumerateArray().ToList() : new();
+                    foreach (var r in rooms.Where(r => HtI(r, "max") > HtI(r, "n") && HtI(r, "n") > 0).OrderByDescending(r => HtI(r, "n")))
                     {
                         var id = HtS(r, "id");
-                        if (!_htRooms.TryAdd(id, 0)) continue;
-                        var idv = r.GetProperty("id");
-                        if (HtOk(await HtAsk(lead, "vao", new { op = "vao", id = idv }).ConfigureAwait(false))
-                            && (mate is null || HtOk(await HtAsk(mate, "vao", new { op = "vao", id = idv }).ConfigureAwait(false))))
-                        { roomId = id; break; }
-                        await LeaveAll().ConfigureAwait(false);
-                        _htRooms.TryRemove(id, out _);
+                        if (!HtTakeSlot(id)) continue;
+                        var res = await HtAsk(me, "vao", new { op = "vao", id = r.GetProperty("id") }).ConfigureAwait(false);
+                        if (HtOk(res)) { roomId = id; break; }
+                        Log.Write($"ht [{me.Account.Id}]: vào phòng {HtS(r, "n")}/{HtS(r, "max")}: {HtS(res, "r")}");
+                        HtFreeSlot(id);
+                        await Leave().ConfigureAwait(false);
                     }
-                    // 2. Không có: tạo phòng, rao lên kênh Thế giới
+                    // 2. Không có: tự tạo phòng, rao lên kênh Thế giới
                     if (roomId.Length == 0)
                     {
-                        var tao = await HtAsk(lead, "tao", new { op = "tao" }).ConfigureAwait(false);
+                        var tao = await HtAsk(me, "tao", new { op = "tao" }).ConfigureAwait(false);
                         if (!HtOk(tao) || !tao!.Value.TryGetProperty("id", out var idv) || idv.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                         { Say($"không tạo được phòng ({HtS(tao, "r")})"); Busy(false); await Task.Delay(TimeSpan.FromMinutes(2)).ConfigureAwait(false); continue; }
                         roomId = idv.ToString();
-                        _htRooms.TryAdd(roomId, 0);
+                        lock (_htRoomGate) _htOurs[roomId] = 1;
                         host = true;
-                        if (mate is not null) await HtAsk(mate, "vao", new { op = "vao", id = idv }).ConfigureAwait(false);
                     }
-                    Say(host ? "tạo phòng, đang rao tìm người" : "vào phòng người khác, chờ chủ phòng bắt đầu");
+                    Say(host ? "tạo phòng, đang rao tìm người" : "vào phòng, chờ bắt đầu");
                     // 3. Chờ trong phòng
                     DateTime lastMoi = DateTime.MinValue, lastSs = DateTime.Now;
                     bool started = false;
                     while (DateTime.Now - start < HtLobbyMax && !started)
                     {
-                        if (host && DateTime.Now - lastMoi > TimeSpan.FromSeconds(65)) { lastMoi = DateTime.Now; await HtAsk(lead, "moi", new { op = "moi" }, 10).ConfigureAwait(false); }
+                        if (host && DateTime.Now - lastMoi > TimeSpan.FromSeconds(65)) { lastMoi = DateTime.Now; await HtAsk(me, "moi", new { op = "moi" }, 10).ConfigureAwait(false); }
                         await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                        var px = await HtAsk(lead, "xem", new { op = "xem" }).ConfigureAwait(false);
+                        var px = await HtAsk(me, "xem", new { op = "xem" }).ConfigureAwait(false);
                         var ph = HtPhong(px);
                         if (ph is null) { if (HtOk(px)) break; else continue; } // bị mời ra / phòng đóng
-                        var tt = HtS(ph, "tt");
-                        if (tt == "chay") { started = true; break; }
+                        if (HtS(ph, "tt") == "chay") { started = true; break; }
                         host = HtS(ph, "chu") == HtS(px, "me"); // chủ phòng rời → game có thể chuyển chủ cho mình
                         int n = HtI(ph, "n"), ss = HtI(ph, "ss");
-                        _htPairStatus[idx] = $"{DateTime.Now:HH:mm} {names}: {(host ? "phòng mình" : "phòng người khác")} {n}/{canDu}, sẵn sàng {ss}/{Math.Max(0, n - 1)}";
+                        _htPairStatus[idx] = $"{DateTime.Now:HH:mm} {name}: {(host ? "phòng mình" : "phòng người khác")} {n}/{canDu}, sẵn sàng {ss}/{Math.Max(0, n - 1)}";
                         if (host && n >= canDu && ss >= n - 1)
                         {
-                            var bd = await HtAsk(lead, "bd", new { op = "bd" }).ConfigureAwait(false);
+                            var bd = await HtAsk(me, "bd", new { op = "bd" }).ConfigureAwait(false);
                             if (HtOk(bd)) { started = true; break; }
-                            Log.Write($"ht [{lead.Account.Id}]: bắt đầu: {HtS(bd, "r")}");
+                            Log.Write($"ht [{me.Account.Id}]: bắt đầu: {HtS(bd, "r")}");
                         }
-                        if (DateTime.Now - lastSs > TimeSpan.FromSeconds(30))
-                        {
-                            lastSs = DateTime.Now;
-                            foreach (var s in pair) if (!(host && s == lead)) await HtAsk(s, "ss", new { op = "ss" }, 10).ConfigureAwait(false);
-                        }
+                        if (!host && DateTime.Now - lastSs > TimeSpan.FromSeconds(30)) { lastSs = DateTime.Now; await HtAsk(me, "ss", new { op = "ss" }, 10).ConfigureAwait(false); }
                         if (BossSoon(DateTime.Now)) break;
                     }
                     if (!started)
                     {
-                        Say("không đủ người / không bắt đầu – rời phòng, thử lại");
-                        await LeaveAll().ConfigureAwait(false);
-                        _htRooms.TryRemove(roomId, out _);
+                        Say("không đủ người / chưa bắt đầu – rời phòng, thử lại");
+                        await Leave().ConfigureAwait(false);
+                        HtFreeSlot(roomId); roomId = "";
                         Busy(false);
                         await Task.Delay(TimeSpan.FromMinutes(1)).ConfigureAwait(false);
                         continue;
@@ -1047,25 +1058,25 @@ public sealed class SessionManager : IAsyncDisposable
                 }
                 Say("đang đánh");
                 var playStart = DateTime.Now;
-                bool Done(GameSession s) => _htDone.TryGetValue(s.Account.Id, out var d) && d.At >= start;
-                while (DateTime.Now - playStart < HtMatchMax && !pair.All(Done))
+                bool Done() => _htDone.TryGetValue(me.Account.Id, out var d) && d.At >= start;
+                while (DateTime.Now - playStart < HtMatchMax && !Done())
                 {
-                    foreach (var s in pair.Where(s => !Done(s))) await HtAsk(s, "play", new { op = "play" }, 5).ConfigureAwait(false);
+                    await HtAsk(me, "play", new { op = "play" }, 5).ConfigureAwait(false);
                     await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 }
-                _htRooms.TryRemove(roomId, out _);
-                var res = pair.Where(Done).Select(s => _htDone[s.Account.Id]).FirstOrDefault();
+                HtFreeSlot(roomId); roomId = "";
                 Busy(false);
-                if (res.At == default) { Say($"quá {HtMatchMax.TotalMinutes:0} phút chưa có kết quả"); await LeaveAll().ConfigureAwait(false); continue; }
+                if (!Done()) { Say($"quá {HtMatchMax.TotalMinutes:0} phút chưa có kết quả"); await Leave().ConfigureAwait(false); continue; }
+                var res2 = _htDone[me.Account.Id];
                 played++;
-                if (res.Win) wins++;
-                Say($"trận {played}: {(res.Win ? "thắng" : $"thua ở đợt {res.Dot}")} ({(DateTime.Now - start).TotalMinutes:0} phút)");
+                if (res2.Win) wins++;
+                Say($"trận {played}: {(res2.Win ? "thắng" : $"thua ở đợt {res2.Dot}")} ({(DateTime.Now - start).TotalMinutes:0} phút)");
                 await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             }
             return false;
         }
         catch (Exception ex) { Say("lỗi: " + ex.Message); return false; }
-        finally { Busy(false); }
+        finally { HtFreeSlot(roomId); Busy(false); }
     }
 
     // ---------- 🏪 Chợ: giá Đồ phổ + acc chính tự bày bán ----------
