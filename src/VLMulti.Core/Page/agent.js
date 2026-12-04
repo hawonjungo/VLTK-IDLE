@@ -1778,7 +1778,8 @@
           if (/Thiên Tứ/i.test(i.n || '') || /Thiên Tứ/i.test(f.n || '')) return 'Thiên Tứ';
           if (!grp.includes(+i.set.grp) || isSectGold(i)) return 'môn phái';
           if (haKeep.includes(i) || keepers.includes(i)) return 'giữ lại';
-          try { const eg = gameGet('equipGain'); if (typeof eg === 'function' && eg(i) > 0) return 'tốt hơn đồ đang mặc'; } catch (_) {}
+          // 05/12: bỏ "tốt hơn đồ đang mặc" (equipGain của game) – tự thay đồ đã tắt nên các món này không bao giờ được mặc, nằm
+          // mãi trong túi (có acc giữ 3 món giống hệt) và Lò không đốt được gì. Món muốn giữ để tự mặc: khoá lại.
           return null;
         };
         const burn = [];
