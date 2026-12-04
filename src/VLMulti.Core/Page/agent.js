@@ -627,7 +627,7 @@
       atkPs: st.nearTicks ? Math.round(100 * (st.atk || 0) / (st.nearTicks * 0.1)) / 100 : null,
       atkPct: st.nearTicks && st.rate ? Math.round(100 * (st.atk || 0) / (st.nearTicks * 0.1) / st.rate) : null,
       sk: st.sk ? Object.entries(st.sk).map(([k, v]) => `${k}:${v}`).join(' ') : '',
-      hits: st.hitShots ? Math.round(100 * st.hitN / st.hitShots) / 100 : null, line: st.line ? 1 : 0, style: st.style || '' });
+      hits: st.hitShots ? Math.round(100 * st.hitN / st.hitShots) / 100 : null, line: st.line ? 1 : 0, style: st.style || '', esc: st.esc || 0 });
     kiteSt.stat = null;
   };
   const clearSpot = (x, y) => {
@@ -922,9 +922,42 @@
         if (++kiteSt.sideSteps >= 5) { kiteSt.sideSteps = 0; kiteSt.side = -kiteSt.side; }
       }
     }
+    // 🧭 Đánh xa – sắp bị dồn vào mép / góc (04/12: lùi thẳng xa boss rồi trượt dọc mép → vào góc, kéo "về giữa" là chạy
+    // thẳng vào boss, bị áp sát đánh chết 5 lần liền ở một tầng): thử 16 hướng, mỗi hướng nhìn trước 4 bước; chấm điểm =
+    // khoảng trống tới mép dọc đường đi (tránh hướng dẫn vào góc) + khoảng cách tới quái nguy hiểm sau 2 bước + giữ hướng cũ
+    // (chạy thành vòng lớn quanh phòng, quái đuổi phía trong), không chạy về phía quái. Vẫn đi từng bước ngắn theo nhịp đòn
+    // như cũ → vừa chạy vừa đánh.
+    const gap = (x, y) => Math.min(x, W.w - x, y, W.h - y);
+    let escaped = false;
+    if (!melee) {
+      const threat = near.filter((e) => dist(e) <= Math.max(+e.reach || 75, 75) + 300);
+      const cornered = threat.length && (gap(tx, ty) < m * 1.4 || gap(H.x, H.y) < m * 1.4);
+      if (cornered || now < (kiteSt.escUntil || 0)) {
+        let best = null;
+        for (let i = 0; i < 16; i++) {
+          const a = (i * Math.PI) / 8, ca = Math.cos(a), sa = Math.sin(a) * 0.6;
+          let clear = Infinity;
+          for (let k = 1; k <= 4; k++) clear = Math.min(clear, gap(H.x + ca * step * k, H.y + sa * step * k));
+          if (clear < 25) continue; // đâm vào tường
+          const x2 = H.x + ca * step * 2, y2 = H.y + sa * step * 2;
+          const safe = threat.length ? Math.min(...threat.map((e) => jx(x2, y2, e.x, e.y))) : 600;
+          const toward = threat.some((e) => { const vx = e.x - H.x, vy = e.y - H.y, l = Math.hypot(vx, vy) || 1; return (vx * ca + vy * sa) / l > 0.5 && dist(e) < 450; });
+          const cont = kiteSt.escA == null ? 0 : Math.cos(a - kiteSt.escA) * 60;
+          const sc = Math.min(clear, m * 2) + Math.min(safe, 600) * 0.7 + cont - (toward ? 400 : 0);
+          if (!best || sc > best.sc) best = { sc, a, ca, sa };
+        }
+        if (best) {
+          if (cornered && now >= (kiteSt.escUntil || 0) && st) st.esc = (st.esc || 0) + 1;
+          kiteSt.escA = best.a;
+          kiteSt.escUntil = cornered ? now + 1200 : kiteSt.escUntil;
+          tx = H.x + best.ca * step; ty = H.y + best.sa * step;
+          escaped = true;
+        }
+      } else kiteSt.escA = null;
+    }
     // Sát mép / góc → kéo điểm đến vào trong, đổi chiều
     const cx = W.w / 2, cy = W.h / 2;
-    if (tx < m || tx > W.w - m || ty < m || ty > W.h - m) {
+    if (!escaped && (tx < m || tx > W.w - m || ty < m || ty > W.h - m)) {
       kiteSt.side = -kiteSt.side; kiteSt.sideSteps = 0;
       const k = step / (Math.hypot(cx - H.x, cy - H.y) || 1);
       tx = H.x + (cx - H.x) * k; ty = H.y + (cy - H.y) * k;
